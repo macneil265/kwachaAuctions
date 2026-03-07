@@ -1,0 +1,9 @@
+{
+  "name": "@kwacha/frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "echo 'Frontend workspace scaffold ready. Add framework after Figma mapping.'",
+    "typecheck": "echo 'No frontend framework configured yet.'"
+  }
+}

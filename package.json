@@ -3,13 +3,16 @@
   "private": true,
   "version": "0.1.0",
   "workspaces": [
-    "backend"
+    "backend",
+    "frontend",
+    "shared"
   ],
   "scripts": {
     "dev": "npm run dev --workspace backend",
     "dev:backend": "npm run dev --workspace backend",
+    "dev:frontend": "npm run dev --workspace frontend",
     "build": "npm run build --workspace backend",
-    "typecheck": "npm run typecheck --workspace backend"
+    "typecheck": "npm run typecheck --workspace backend && npm run typecheck --workspace frontend && npm run typecheck --workspace shared"
   },
   "engines": {
     "node": ">=20.0.0"

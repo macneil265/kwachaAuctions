@@ -17,9 +17,11 @@ backend/
     core/
       config/
         env.ts
-        db.ts
+        prisma.ts
     app.ts
     server.ts
+  prisma/
+    schema.prisma
 docs/
   setup/
     service-accounts-checklist.md
@@ -51,6 +53,7 @@ DATABASE_URL=postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/
 
 ```bash
 npm install
+npm run prisma:generate --workspace backend
 npm run dev:backend
 ```
 

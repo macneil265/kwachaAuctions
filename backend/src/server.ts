@@ -3,8 +3,8 @@ import { createServer } from "node:http";
 import { app } from "./app";
 import { isCloudinaryConfigured, pingCloudinary } from "./core/config/cloudinary";
 import { env } from "./core/config/env";
-import { checkDatabaseConnection } from "./core/config/db";
 import { logger } from "./core/config/logger";
+import { checkDatabaseConnection, prisma } from "./core/config/prisma";
 import { pingRedis } from "./core/config/redis";
 import { isResendConfigured, pingResend } from "./core/config/resend";
 import { initSocket } from "./core/config/socket";
@@ -79,4 +79,18 @@ process.on("uncaughtException", (error) => {
 
 process.on("unhandledRejection", (reason) => {
   logger.error("Unhandled promise rejection", reason);
+});
+
+async function shutdown(signal: string): Promise<void> {
+  logger.info(`[shutdown] Received ${signal}, closing Prisma client`);
+  await prisma.$disconnect();
+  process.exit(0);
+}
+
+process.on("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+
+process.on("SIGTERM", () => {
+  void shutdown("SIGTERM");
 });
