@@ -8,6 +8,7 @@ import { pingRedis } from "./core/config/redis";
 import { pingResend } from "./core/config/resend";
 import { getSocketStats } from "./core/config/socket";
 import { authRouter } from "./modules/auth/auth.routes";
+import { auctionsRouter } from "./modules/auctions/auctions.routes";
 import { usersRouter } from "./modules/users/users.routes";
 
 export const app = express();
@@ -21,6 +22,7 @@ app.use(
 app.use(express.json());
 
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/auctions", auctionsRouter);
 app.use("/api/v1/users", usersRouter);
 
 app.get("/health", (_req, res) => {

@@ -72,6 +72,9 @@ npm run dev:backend
 - `POST /api/v1/auth/logout` -> revoke refresh token session
 - `GET /api/v1/auth/me` -> current user (Bearer token)
 - `GET /api/v1/users/me` -> current user (Bearer token)
+- `POST /api/v1/auctions` -> create auction (seller/admin only)
+- `GET /api/v1/auctions` -> list auctions (public)
+- `GET /api/v1/auctions/:id` -> get auction by id (public)
 - `GET /health/socket` -> Socket.IO initialized + connected client count
 - `GET /health/db` -> checks Supabase Postgres connection
 - `GET /health/db/ping` -> returns DB timestamp/version
