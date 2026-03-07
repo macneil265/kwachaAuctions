@@ -38,13 +38,24 @@ function write(level: LogLevel, message: string, context?: LogContext): void {
   };
 
   const line = `${JSON.stringify(payload)}\n`;
-
   if (level === "ERROR") {
-    console.error(`[${level}] ${message}`, context ?? "");
+    if (context) {
+      console.error(message, context);
+    } else {
+      console.error(message);
+    }
   } else if (level === "WARN") {
-    console.warn(`[${level}] ${message}`, context ?? "");
+    if (context) {
+      console.warn(message, context);
+    } else {
+      console.warn(message);
+    }
   } else {
-    console.log(`[${level}] ${message}`, context ?? "");
+    if (context) {
+      console.log(message, context);
+    } else {
+      console.log(message);
+    }
   }
 
   const dir = ensureLogDir();

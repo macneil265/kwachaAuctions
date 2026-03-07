@@ -6,6 +6,7 @@ import { checkDatabaseConnection, getDatabasePing } from "./core/config/db";
 import { logger } from "./core/config/logger";
 import { pingRedis } from "./core/config/redis";
 import { pingResend } from "./core/config/resend";
+import { getSocketStats } from "./core/config/socket";
 
 export const app = express();
 
@@ -19,6 +20,16 @@ app.use(express.json());
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });
+});
+
+app.get("/health/socket", (_req, res) => {
+  try {
+    const stats = getSocketStats();
+    res.json({ status: "ok", message: "Socket.IO ready", ...stats });
+  } catch (error) {
+    logger.error("Socket.IO health check failed", error, { route: "/health/socket" });
+    res.status(500).json({ status: "error", message: "Socket.IO not initialized" });
+  }
 });
 
 app.get("/health/db", async (_req, res) => {

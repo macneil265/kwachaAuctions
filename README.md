@@ -3,10 +3,11 @@
 Current focus: **backend only**.
 
 For this step, the goal is to verify service connectivity with clear startup logs:
-1. Supabase Postgres
-2. Upstash Redis
-3. Cloudinary
-4. Resend
+1. Socket.IO
+2. Supabase Postgres
+3. Upstash Redis
+4. Cloudinary
+5. Resend
 
 ## Project Structure (Current)
 
@@ -62,6 +63,7 @@ npm run dev:backend
 ## Test Endpoints
 
 - `GET /health` -> backend alive
+- `GET /health/socket` -> Socket.IO initialized + connected client count
 - `GET /health/db` -> checks Supabase Postgres connection
 - `GET /health/db/ping` -> returns DB timestamp/version
 - `GET /health/redis` -> checks Upstash Redis connectivity
