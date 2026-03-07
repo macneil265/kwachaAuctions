@@ -1,0 +1,101 @@
+import cors from "cors";
+import express from "express";
+import { env } from "./core/config/env";
+import { pingCloudinary } from "./core/config/cloudinary";
+import { checkDatabaseConnection, getDatabasePing } from "./core/config/db";
+import { logger } from "./core/config/logger";
+import { pingRedis } from "./core/config/redis";
+import { pingResend } from "./core/config/resend";
+
+export const app = express();
+
+app.use(
+  cors({
+    origin: env.FRONTEND_URL,
+    credentials: true,
+  }),
+);
+app.use(express.json());
+
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok" });
+});
+
+app.get("/health/db", async (_req, res) => {
+  if (env.SKIP_EXTERNAL_SERVICES) {
+    res.json({ status: "skipped", message: "DB check skipped (SKIP_EXTERNAL_SERVICES=true)" });
+    return;
+  }
+
+  try {
+    await checkDatabaseConnection();
+    res.json({ status: "ok", message: "Connected to Supabase Postgres" });
+  } catch (error) {
+    logger.error("Database check failed", error, { route: "/health/db" });
+    res.status(500).json({ status: "error", message: "Failed to connect to Supabase Postgres" });
+  }
+});
+
+app.get("/health/db/ping", async (_req, res) => {
+  if (env.SKIP_EXTERNAL_SERVICES) {
+    res.json({ status: "skipped", message: "DB ping skipped (SKIP_EXTERNAL_SERVICES=true)" });
+    return;
+  }
+
+  try {
+    const ping = await getDatabasePing();
+    res.json({
+      status: "ok",
+      message: "Database ping successful",
+      ...ping,
+    });
+  } catch (error) {
+    logger.error("Database ping failed", error, { route: "/health/db/ping" });
+    res.status(500).json({ status: "error", message: "Database ping failed" });
+  }
+});
+
+app.get("/health/redis", async (_req, res) => {
+  if (env.SKIP_EXTERNAL_SERVICES) {
+    res.json({ status: "skipped", message: "Redis check skipped (SKIP_EXTERNAL_SERVICES=true)" });
+    return;
+  }
+
+  try {
+    const value = await pingRedis();
+    res.json({ status: "ok", message: "Redis ping successful", value });
+  } catch (error) {
+    logger.error("Redis ping failed", error, { route: "/health/redis" });
+    res.status(500).json({ status: "error", message: "Failed to connect to Redis" });
+  }
+});
+
+app.get("/health/cloudinary", async (_req, res) => {
+  if (env.SKIP_EXTERNAL_SERVICES) {
+    res.json({ status: "skipped", message: "Cloudinary check skipped (SKIP_EXTERNAL_SERVICES=true)" });
+    return;
+  }
+
+  try {
+    const status = await pingCloudinary();
+    res.json({ status: "ok", message: "Cloudinary ping successful", providerStatus: status });
+  } catch (error) {
+    logger.error("Cloudinary ping failed", error, { route: "/health/cloudinary" });
+    res.status(500).json({ status: "error", message: "Failed to connect to Cloudinary" });
+  }
+});
+
+app.get("/health/resend", async (_req, res) => {
+  if (env.SKIP_EXTERNAL_SERVICES) {
+    res.json({ status: "skipped", message: "Resend check skipped (SKIP_EXTERNAL_SERVICES=true)" });
+    return;
+  }
+
+  try {
+    const status = await pingResend();
+    res.json({ status: "ok", message: "Resend ping successful", providerStatus: status });
+  } catch (error) {
+    logger.error("Resend ping failed", error, { route: "/health/resend" });
+    res.status(500).json({ status: "error", message: "Failed to connect to Resend" });
+  }
+});

@@ -1,0 +1,73 @@
+# KwachaAuctions Backend (Step-by-Step)
+
+Current focus: **backend only**.
+
+For this step, the goal is to verify service connectivity with clear startup logs:
+1. Supabase Postgres
+2. Upstash Redis
+3. Cloudinary
+4. Resend
+
+## Project Structure (Current)
+
+```text
+backend/
+  src/
+    core/
+      config/
+        env.ts
+        db.ts
+    app.ts
+    server.ts
+docs/
+  setup/
+    service-accounts-checklist.md
+```
+
+## Required Accounts for This Step
+
+- Supabase
+
+## Environment Setup
+
+1. Copy env file:
+```bash
+cp backend/.env.example backend/.env
+```
+
+2. For local startup without external connections yet:
+```env
+SKIP_EXTERNAL_SERVICES=true
+```
+
+3. When ready to test real Supabase connection:
+```env
+SKIP_EXTERNAL_SERVICES=false
+DATABASE_URL=postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres
+```
+
+## Run Backend
+
+```bash
+npm install
+npm run dev:backend
+```
+
+## Local Error Logging
+
+- Logs are written to `backend/<LOG_DIR>` (default: `backend/logs`)
+- Combined logs: `backend/logs/backend.log`
+- Error-only logs: `backend/logs/error.log`
+
+## Test Endpoints
+
+- `GET /health` -> backend alive
+- `GET /health/db` -> checks Supabase Postgres connection
+- `GET /health/db/ping` -> returns DB timestamp/version
+- `GET /health/redis` -> checks Upstash Redis connectivity
+- `GET /health/cloudinary` -> checks Cloudinary connectivity
+- `GET /health/resend` -> checks Resend connectivity
+
+Expected `GET /health/db` responses:
+- `SKIP_EXTERNAL_SERVICES=true` -> skipped
+- `SKIP_EXTERNAL_SERVICES=false` + valid `DATABASE_URL` -> connected

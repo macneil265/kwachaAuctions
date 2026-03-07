@@ -1,0 +1,17 @@
+{
+  "name": "kwacha-auctions",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace backend",
+    "dev:backend": "npm run dev --workspace backend",
+    "build": "npm run build --workspace backend",
+    "typecheck": "npm run typecheck --workspace backend"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

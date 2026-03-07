@@ -1,0 +1,74 @@
+import dns from "node:dns";
+import { app } from "./app";
+import { isCloudinaryConfigured, pingCloudinary } from "./core/config/cloudinary";
+import { env } from "./core/config/env";
+import { checkDatabaseConnection } from "./core/config/db";
+import { logger } from "./core/config/logger";
+import { pingRedis } from "./core/config/redis";
+import { isResendConfigured, pingResend } from "./core/config/resend";
+
+async function bootstrap() {
+  const startupStatus: Record<string, "OK" | "SKIPPED"> = {
+    postgres: "SKIPPED",
+    redis: "SKIPPED",
+    cloudinary: "SKIPPED",
+    resend: "SKIPPED",
+  };
+
+  if (env.DB_IP_FAMILY === 4) {
+    dns.setDefaultResultOrder("ipv4first");
+    logger.info("[startup] DNS result order set to ipv4first");
+  }
+
+  if (!env.SKIP_EXTERNAL_SERVICES) {
+    await checkDatabaseConnection();
+    startupStatus.postgres = "OK";
+    logger.info("[startup] Supabase Postgres connection verified");
+
+    if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
+      await pingRedis();
+      startupStatus.redis = "OK";
+      logger.info("[startup] Upstash Redis connection verified");
+    } else {
+      logger.warn("[startup] Redis skipped (missing UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN)");
+    }
+
+    if (isCloudinaryConfigured()) {
+      await pingCloudinary();
+      startupStatus.cloudinary = "OK";
+      logger.info("[startup] Cloudinary connection verified");
+    } else {
+      logger.warn("[startup] Cloudinary skipped (missing CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET)");
+    }
+
+    if (isResendConfigured()) {
+      await pingResend();
+      startupStatus.resend = "OK";
+      logger.info("[startup] Resend connection verified");
+    } else {
+      logger.warn("[startup] Resend skipped (missing RESEND_API_KEY / EMAIL_FROM)");
+    }
+  } else {
+    logger.warn("[startup] External services skipped (SKIP_EXTERNAL_SERVICES=true)");
+  }
+
+  app.listen(env.PORT, () => {
+    logger.info(`[startup] Backend running on port ${env.PORT}`);
+    logger.info(
+      `[startup] Services: postgres=${startupStatus.postgres}, redis=${startupStatus.redis}, cloudinary=${startupStatus.cloudinary}, resend=${startupStatus.resend}`,
+    );
+  });
+}
+
+bootstrap().catch((error) => {
+  logger.error("Failed to bootstrap server", error);
+  process.exit(1);
+});
+
+process.on("uncaughtException", (error) => {
+  logger.error("Uncaught exception", error);
+});
+
+process.on("unhandledRejection", (reason) => {
+  logger.error("Unhandled promise rejection", reason);
+});
