@@ -7,6 +7,7 @@ import { checkDatabaseConnection, getDatabasePing } from "./core/config/prisma";
 import { pingRedis } from "./core/config/redis";
 import { pingResend } from "./core/config/resend";
 import { getSocketStats } from "./core/config/socket";
+import { adminAuctionsRouter } from "./modules/admin/admin.auctions.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { auctionsRouter } from "./modules/auctions/auctions.routes";
 import { usersRouter } from "./modules/users/users.routes";
@@ -23,6 +24,7 @@ app.use(express.json());
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/auctions", auctionsRouter);
+app.use("/api/v1/admin/auctions", adminAuctionsRouter);
 app.use("/api/v1/users", usersRouter);
 
 app.get("/health", (_req, res) => {

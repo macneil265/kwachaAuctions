@@ -75,6 +75,9 @@ npm run dev:backend
 - `POST /api/v1/auctions` -> create auction (seller/admin only)
 - `GET /api/v1/auctions` -> list auctions (public)
 - `GET /api/v1/auctions/:id` -> get auction by id (public)
+- `GET /api/v1/admin/auctions/pending` -> pending moderation queue (admin)
+- `PATCH /api/v1/admin/auctions/:id/approve` -> approve pending auction (admin)
+- `PATCH /api/v1/admin/auctions/:id/reject` -> reject pending auction (admin)
 - `GET /health/socket` -> Socket.IO initialized + connected client count
 - `GET /health/db` -> checks Supabase Postgres connection
 - `GET /health/db/ping` -> returns DB timestamp/version
