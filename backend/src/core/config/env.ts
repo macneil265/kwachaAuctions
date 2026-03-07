@@ -27,6 +27,10 @@ const envSchema = z.object({
   RESEND_API_KEY: optionalString,
   EMAIL_FROM: optionalString,
   LOG_DIR: optionalString.default("logs"),
+  JWT_ACCESS_SECRET: optionalString,
+  JWT_ACCESS_EXPIRES_IN: optionalString.default("15m"),
+  JWT_REFRESH_SECRET: optionalString,
+  JWT_REFRESH_EXPIRES_IN: optionalString.default("7d"),
   DB_IP_FAMILY: z
     .preprocess((value) => {
       if (typeof value === "string" && value.trim() === "") {
@@ -42,6 +46,22 @@ const envSchema = z.object({
         code: z.ZodIssueCode.custom,
         message: "DATABASE_URL is required unless SKIP_EXTERNAL_SERVICES=true",
         path: ["DATABASE_URL"],
+      });
+    }
+
+    if (!data.JWT_ACCESS_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "JWT_ACCESS_SECRET is required",
+        path: ["JWT_ACCESS_SECRET"],
+      });
+    }
+
+    if (!data.JWT_REFRESH_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "JWT_REFRESH_SECRET is required",
+        path: ["JWT_REFRESH_SECRET"],
       });
     }
   });

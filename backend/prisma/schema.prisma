@@ -5,3 +5,331 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+model User {
+  id                                             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email                                          String           @unique
+  passwordHash                                   String           @map("password_hash")
+  name                                           String
+  phone                                          String?
+  avatar_url                                     String?
+  roles                                          user_role[]      @default([buyer])
+  is_verified                                    Boolean?         @default(false)
+  is_banned                                      Boolean?         @default(false)
+  ban_reason                                     String?
+  push_subscription                              Json?
+  notification_prefs                             Json?            @default("{\"sms\": true, \"push\": true, \"email\": true, \"inApp\": true}")
+  createdAt                                      DateTime?        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                                      DateTime?        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  auctions                                       Auction[]        @relation("SellerAuctions")
+  auctions_auctions_winner_idTousers             Auction[]        @relation("auctions_winner_idTousers")
+  bids                                           Bid[]
+  disputes_disputes_raised_by_idTousers          disputes[]       @relation("disputes_raised_by_idTousers")
+  disputes_disputes_resolved_by_idTousers        disputes[]       @relation("disputes_resolved_by_idTousers")
+  escrow_records_escrow_records_buyer_idTousers  escrow_records[] @relation("escrow_records_buyer_idTousers")
+  escrow_records_escrow_records_seller_idTousers escrow_records[] @relation("escrow_records_seller_idTousers")
+  messages_messages_recipient_idTousers          messages[]       @relation("messages_recipient_idTousers")
+  messages_messages_sender_idTousers             messages[]       @relation("messages_sender_idTousers")
+  notifications                                  notifications[]
+  subscriptions                                  subscriptions[]
+  transactionsAsPayee                            Transaction[]    @relation("TransactionPayee")
+  transactionsAsPayer                            Transaction[]    @relation("TransactionPayer")
+  watchlist                                      watchlist[]
+
+  @@map("users")
+}
+
+model Auction {
+  id                              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sellerId                        String           @map("seller_id") @db.Uuid
+  title                           String
+  description                     String
+  category                        auction_category
+  images                          String[]         @default([])
+  startingPrice                   Int              @map("starting_price")
+  currentPrice                    Int              @map("current_price")
+  reservePrice                    Int?             @map("reserve_price")
+  buyItNowPrice                   Int?             @map("buy_it_now_price")
+  min_bid_increment               Int?             @default(500)
+  start_time                      DateTime?        @default(now()) @db.Timestamptz(6)
+  end_time                        DateTime         @db.Timestamptz(6)
+  original_end_time               DateTime         @db.Timestamptz(6)
+  status                          auction_status?  @default(draft)
+  rejection_reason                String?
+  winnerId                        String?          @map("winner_id") @db.Uuid
+  winning_bid                     Int?
+  listing_fee_paid                Boolean?         @default(false)
+  listing_fee_transaction_id      String?
+  view_count                      Int?             @default(0)
+  watch_count                     Int?             @default(0)
+  snipe_extensions                Int?             @default(0)
+  metadata                        Json?            @default("{}")
+  createdAt                       DateTime?        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                       DateTime?        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  seller                          User             @relation("SellerAuctions", fields: [sellerId], references: [id], onUpdate: NoAction)
+  users_auctions_winner_idTousers User?            @relation("auctions_winner_idTousers", fields: [winnerId], references: [id], onUpdate: NoAction)
+  bids                            Bid[]
+  disputes                        disputes[]
+  escrow_records                  escrow_records[]
+  messages                        messages[]
+  notifications                   notifications[]
+  transaction                     Transaction[]
+  watchlist                       watchlist[]
+
+  @@index([category], map: "idx_auctions_category")
+  @@index([end_time], map: "idx_auctions_end_time")
+  @@index([sellerId], map: "idx_auctions_seller")
+  @@index([status], map: "idx_auctions_status")
+  @@map("auctions")
+}
+
+model Bid {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  auctionId      String    @map("auction_id") @db.Uuid
+  bidderId       String    @map("bidder_id") @db.Uuid
+  amount         Int
+  maxProxyAmount Int?      @map("max_proxy_amount")
+  isProxyBid     Boolean?  @default(false) @map("is_proxy_bid")
+  is_winning_bid Boolean?  @default(false)
+  is_buy_it_now  Boolean?  @default(false)
+  ip_address     String?
+  user_agent     String?
+  placedAt       DateTime? @default(now()) @map("placed_at") @db.Timestamptz(6)
+  auction        Auction   @relation(fields: [auctionId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  bidder         User      @relation(fields: [bidderId], references: [id], onUpdate: NoAction)
+
+  @@index([auctionId], map: "idx_bids_auction")
+  @@index([bidderId], map: "idx_bids_bidder")
+  @@index([placedAt(sort: Desc)], map: "idx_bids_placed_at")
+  @@map("bids")
+}
+
+model Transaction {
+  id                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type              transaction_type
+  auctionId         String?             @map("auction_id") @db.Uuid
+  payerId           String?             @map("payer_id") @db.Uuid
+  payeeId           String?             @map("payee_id") @db.Uuid
+  grossAmount       Int                 @map("gross_amount")
+  commissionRate    Decimal?            @default(0) @map("commission_rate") @db.Decimal(5, 2)
+  commission_amount Int?                @default(0)
+  netAmount         Int                 @map("net_amount")
+  paychangu_ref     String?
+  status            transaction_status? @default(pending)
+  paid_at           DateTime?           @db.Timestamptz(6)
+  createdAt         DateTime?           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime?           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  disputes          disputes[]
+  escrow_records    escrow_records[]
+  messages          messages[]
+  notifications     notifications[]
+  auction           Auction?            @relation(fields: [auctionId], references: [id], onUpdate: NoAction)
+  payee             User?               @relation("TransactionPayee", fields: [payeeId], references: [id], onUpdate: NoAction)
+  payer             User?               @relation("TransactionPayer", fields: [payerId], references: [id], onUpdate: NoAction)
+
+  @@index([auctionId], map: "idx_transactions_auction")
+  @@index([payerId], map: "idx_transactions_payer")
+  @@map("transactions")
+}
+
+model disputes {
+  id                                   String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  transaction_id                       String          @db.Uuid
+  auction_id                           String          @db.Uuid
+  raised_by_id                         String          @db.Uuid
+  raised_by_role                       user_role
+  reason                               String
+  description                          String?
+  evidence                             String[]        @default([])
+  status                               dispute_status? @default(open)
+  admin_notes                          String?
+  resolution                           String?
+  resolved_by_id                       String?         @db.Uuid
+  resolved_at                          DateTime?       @db.Timestamptz(6)
+  created_at                           DateTime?       @default(now()) @db.Timestamptz(6)
+  updated_at                           DateTime?       @default(now()) @db.Timestamptz(6)
+  auctions                             Auction         @relation(fields: [auction_id], references: [id], onUpdate: NoAction)
+  users_disputes_raised_by_idTousers   User            @relation("disputes_raised_by_idTousers", fields: [raised_by_id], references: [id], onUpdate: NoAction)
+  users_disputes_resolved_by_idTousers User?           @relation("disputes_resolved_by_idTousers", fields: [resolved_by_id], references: [id], onUpdate: NoAction)
+  transactions                         Transaction     @relation(fields: [transaction_id], references: [id], onUpdate: NoAction)
+}
+
+model escrow_records {
+  id                                    String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  transaction_id                        String         @db.Uuid
+  auction_id                            String         @db.Uuid
+  buyer_id                              String         @db.Uuid
+  seller_id                             String         @db.Uuid
+  held_amount                           Int
+  status                                escrow_status? @default(held)
+  handover_deadline                     DateTime?      @db.Timestamptz(6)
+  confirmed_at                          DateTime?      @db.Timestamptz(6)
+  released_at                           DateTime?      @db.Timestamptz(6)
+  notes                                 String?
+  created_at                            DateTime?      @default(now()) @db.Timestamptz(6)
+  updated_at                            DateTime?      @default(now()) @db.Timestamptz(6)
+  auctions                              Auction        @relation(fields: [auction_id], references: [id], onUpdate: NoAction)
+  users_escrow_records_buyer_idTousers  User           @relation("escrow_records_buyer_idTousers", fields: [buyer_id], references: [id], onUpdate: NoAction)
+  users_escrow_records_seller_idTousers User           @relation("escrow_records_seller_idTousers", fields: [seller_id], references: [id], onUpdate: NoAction)
+  transactions                          Transaction    @relation(fields: [transaction_id], references: [id], onUpdate: NoAction)
+
+  @@index([auction_id], map: "idx_escrow_auction")
+  @@index([status], map: "idx_escrow_status")
+}
+
+model messages {
+  id                                 String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  transaction_id                     String      @db.Uuid
+  auction_id                         String      @db.Uuid
+  sender_id                          String      @db.Uuid
+  recipient_id                       String      @db.Uuid
+  content                            String?
+  image_url                          String?
+  is_system_message                  Boolean?    @default(false)
+  is_read                            Boolean?    @default(false)
+  created_at                         DateTime?   @default(now()) @db.Timestamptz(6)
+  auctions                           Auction     @relation(fields: [auction_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users_messages_recipient_idTousers User        @relation("messages_recipient_idTousers", fields: [recipient_id], references: [id], onUpdate: NoAction)
+  users_messages_sender_idTousers    User        @relation("messages_sender_idTousers", fields: [sender_id], references: [id], onUpdate: NoAction)
+  transactions                       Transaction @relation(fields: [transaction_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([created_at], map: "idx_messages_created")
+  @@index([transaction_id], map: "idx_messages_transaction")
+}
+
+model notifications {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recipient_id   String            @db.Uuid
+  type           notification_type
+  auction_id     String?           @db.Uuid
+  transaction_id String?           @db.Uuid
+  message        String
+  is_read        Boolean?          @default(false)
+  channels       String[]          @default([])
+  created_at     DateTime?         @default(now()) @db.Timestamptz(6)
+  auctions       Auction?          @relation(fields: [auction_id], references: [id], onUpdate: NoAction)
+  users          User              @relation(fields: [recipient_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  transactions   Transaction?      @relation(fields: [transaction_id], references: [id], onUpdate: NoAction)
+
+  @@index([recipient_id, is_read], map: "idx_notifications_read")
+  @@index([recipient_id], map: "idx_notifications_recipient")
+}
+
+model subscriptions {
+  id                        String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id                   String               @db.Uuid
+  plan                      subscription_plan?   @default(free)
+  status                    subscription_status? @default(active)
+  price_per_cycle           Int?                 @default(0)
+  current_period_start      DateTime?            @default(now()) @db.Timestamptz(6)
+  current_period_end        DateTime?            @db.Timestamptz(6)
+  paychangu_subscription_id String?
+  features                  Json?
+  created_at                DateTime?            @default(now()) @db.Timestamptz(6)
+  updated_at                DateTime?            @default(now()) @db.Timestamptz(6)
+  users                     User                 @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model watchlist {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String    @db.Uuid
+  auction_id String    @db.Uuid
+  created_at DateTime? @default(now()) @db.Timestamptz(6)
+  auctions   Auction   @relation(fields: [auction_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      User      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([user_id, auction_id])
+  @@index([user_id], map: "idx_watchlist_user")
+}
+
+enum auction_category {
+  physical_goods
+  digital_assets
+  real_estate
+  vehicles
+  art_collectibles
+  general
+}
+
+enum auction_status {
+  draft
+  pending_review
+  rejected
+  scheduled
+  active
+  ended
+  reserve_not_met
+  awaiting_payment
+  escrow_held
+  arranging_handover
+  completed
+  cancelled
+}
+
+enum dispute_status {
+  open
+  under_review
+  resolved_buyer
+  resolved_seller
+  escalated
+  closed
+}
+
+enum escrow_status {
+  held
+  released
+  refunded
+  disputed
+}
+
+enum notification_type {
+  outbid
+  auction_won
+  auction_ending_soon
+  listing_approved
+  listing_rejected
+  payment_due
+  reserve_not_met
+  new_bid_on_listing
+  payment_secured
+  escrow_released
+  new_message
+  dispute_opened
+  dispute_resolved
+  subscription_expiring
+}
+
+enum subscription_plan {
+  free
+  pro
+  business
+}
+
+enum subscription_status {
+  active
+  cancelled
+  expired
+  past_due
+}
+
+enum transaction_status {
+  pending
+  completed
+  failed
+  refunded
+}
+
+enum transaction_type {
+  listing_fee
+  winning_bid_payment
+  commission
+  seller_payout
+  subscription
+  refund
+}
+
+enum user_role {
+  buyer
+  seller
+  admin
+}

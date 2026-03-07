@@ -66,6 +66,12 @@ npm run dev:backend
 ## Test Endpoints
 
 - `GET /health` -> backend alive
+- `POST /api/v1/auth/register` -> create user account
+- `POST /api/v1/auth/login` -> login and get JWT access token
+- `POST /api/v1/auth/refresh` -> rotate access/refresh tokens
+- `POST /api/v1/auth/logout` -> revoke refresh token session
+- `GET /api/v1/auth/me` -> current user (Bearer token)
+- `GET /api/v1/users/me` -> current user (Bearer token)
 - `GET /health/socket` -> Socket.IO initialized + connected client count
 - `GET /health/db` -> checks Supabase Postgres connection
 - `GET /health/db/ping` -> returns DB timestamp/version
