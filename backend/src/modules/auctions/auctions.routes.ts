@@ -1,7 +1,6 @@
-import { user_role } from "@prisma/client";
 import { Router } from "express";
 import { requireAuth, requireRole } from "../auth/auth.middleware";
-import { createAuction, getAuctionById, listAuctions } from "./auctions.controller";
+import { createAuction, getAuctionById, listAuctions, placeBid } from "./auctions.controller";
 
 export const auctionsRouter = Router();
 
@@ -13,6 +12,10 @@ auctionsRouter.get("/:id", (req, res) => {
   getAuctionById(req, res);
 });
 
-auctionsRouter.post("/", requireAuth, requireRole([user_role.seller, user_role.admin]), (req, res) => {
+auctionsRouter.post("/", requireAuth, requireRole(["seller", "admin"]), (req, res) => {
   createAuction(req, res);
+});
+
+auctionsRouter.post("/:id/bids", requireAuth, (req, res) => {
+  placeBid(req, res);
 });

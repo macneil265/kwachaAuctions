@@ -1,4 +1,3 @@
-import { user_role } from "@prisma/client";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../core/config/logger";
@@ -36,24 +35,30 @@ const logoutSchema = z.object({
   refreshToken: z.string().min(20),
 });
 
-function sanitizeUser(user: {
-  id: string;
-  email: string;
-  name: string;
-  phone: string | null;
-  roles: user_role[];
-  is_verified: boolean | null;
-  createdAt: Date | null;
-}) {
+type UserRole = "buyer" | "seller" | "admin";
+
+function sanitizeUser(user: unknown) {
+  const record = (user ?? {}) as Record<string, unknown>;
+  const rolesFromArray = Array.isArray(record.roles)
+    ? record.roles.filter((value): value is UserRole => typeof value === "string")
+    : [];
+  const rolesFromSingle = typeof record.role === "string" && record.role.length > 0 ? [record.role as UserRole] : [];
+  const roles = [...rolesFromArray, ...rolesFromSingle];
+
   return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    phone: user.phone,
-    roles: user.roles,
-    isVerified: Boolean(user.is_verified),
-    createdAt: user.createdAt,
+    id: String(record.id ?? ""),
+    email: String(record.email ?? ""),
+    name: typeof record.name === "string" ? record.name : null,
+    phone: typeof record.phone === "string" ? record.phone : null,
+    roles,
+    isVerified: Boolean(record.is_verified ?? record.isEmailVerified ?? false),
+    createdAt: record.createdAt ?? null,
   };
+}
+
+function isUserBanned(user: unknown): boolean {
+  const record = (user ?? {}) as Record<string, unknown>;
+  return Boolean(record.is_banned ?? record.isBanned ?? false);
 }
 
 async function issueTokenPair(user: { id: string; email: string }) {
@@ -88,14 +93,16 @@ export async function register(req: Request, res: Response): Promise<void> {
 
   const passwordHash = await hashPassword(password);
 
+  const userData = {
+    email: email.toLowerCase(),
+    passwordHash,
+    name,
+    phone,
+    roles: [role === "seller" ? "seller" : "buyer"],
+  } as Record<string, unknown>;
+
   const user = await prisma.user.create({
-    data: {
-      name,
-      email: email.toLowerCase(),
-      passwordHash,
-      phone,
-      roles: [role === "seller" ? user_role.seller : user_role.buyer],
-    },
+    data: userData as any,
   });
 
   const tokens = await issueTokenPair(user);
@@ -131,7 +138,7 @@ export async function login(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  if (user.is_banned) {
+  if (isUserBanned(user)) {
     res.status(403).json({ status: "error", message: "Account is banned" });
     return;
   }
@@ -154,10 +161,16 @@ export async function me(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+  if (!user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
   res.json({
     status: "ok",
     data: {
-      user: sanitizeUser(req.user),
+      user: sanitizeUser(user),
     },
   });
 }
@@ -194,7 +207,7 @@ export async function refresh(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  if (user.is_banned) {
+  if (isUserBanned(user)) {
     res.status(403).json({ status: "error", message: "Account is banned" });
     return;
   }

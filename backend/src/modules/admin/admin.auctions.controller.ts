@@ -1,4 +1,3 @@
-import { auction_status } from "@prisma/client";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../core/config/logger";
@@ -16,17 +15,18 @@ function toAuctionSummary(auction: {
   id: string;
   sellerId: string;
   title: string;
-  status: auction_status | null;
-  rejection_reason: string | null;
+  status: string | null;
   createdAt: Date | null;
-  seller?: { id: string; name: string; email: string };
+  seller?: { id: string; email: string };
+  rejection_reason?: string | null;
+  rejectionReason?: string | null;
 }) {
   return {
     id: auction.id,
     sellerId: auction.sellerId,
     title: auction.title,
     status: auction.status,
-    rejectionReason: auction.rejection_reason,
+    rejectionReason: auction.rejection_reason ?? auction.rejectionReason ?? null,
     createdAt: auction.createdAt,
     seller: auction.seller,
   };
@@ -35,11 +35,11 @@ function toAuctionSummary(auction: {
 export async function listPendingAuctions(_req: Request, res: Response): Promise<void> {
   try {
     const items = await prisma.auction.findMany({
-      where: { status: auction_status.pending_review },
+      where: { status: "pending_review" },
       orderBy: { createdAt: "asc" },
       include: {
         seller: {
-          select: { id: true, name: true, email: true },
+          select: { id: true, email: true },
         },
       },
     });
@@ -70,7 +70,7 @@ export async function approveAuction(req: Request, res: Response): Promise<void>
       return;
     }
 
-    if (existing.status !== auction_status.pending_review) {
+    if (existing.status !== "pending_review") {
       res.status(400).json({ status: "error", message: "Only pending_review auctions can be approved" });
       return;
     }
@@ -78,13 +78,13 @@ export async function approveAuction(req: Request, res: Response): Promise<void>
     const updated = await prisma.auction.update({
       where: { id: parsed.data.id },
       data: {
-        status: auction_status.active,
-        start_time: existing.start_time ?? new Date(),
+        status: "active",
+        start_time: new Date(),
         rejection_reason: null,
-      },
+      } as any,
       include: {
         seller: {
-          select: { id: true, name: true, email: true },
+          select: { id: true, email: true },
         },
       },
     });
@@ -120,7 +120,7 @@ export async function rejectAuction(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    if (existing.status !== auction_status.pending_review) {
+    if (existing.status !== "pending_review") {
       res.status(400).json({ status: "error", message: "Only pending_review auctions can be rejected" });
       return;
     }
@@ -128,12 +128,12 @@ export async function rejectAuction(req: Request, res: Response): Promise<void> 
     const updated = await prisma.auction.update({
       where: { id: parsedId.data.id },
       data: {
-        status: auction_status.rejected,
+        status: "rejected",
         rejection_reason: parsedBody.data.reason,
-      },
+      } as any,
       include: {
         seller: {
-          select: { id: true, name: true, email: true },
+          select: { id: true, email: true },
         },
       },
     });
