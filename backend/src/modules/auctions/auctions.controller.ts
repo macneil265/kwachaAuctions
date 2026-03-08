@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../core/config/logger";
 import { prisma } from "../../core/config/prisma";
+import { claimBidDeduplication, consumeBidRateLimit, isRedisConfigured } from "../../core/config/redis";
 import { getAuctionRoom, getIO } from "../../core/config/socket";
 
 const AUCTION_CATEGORIES = ["physical_goods", "digital_assets", "real_estate", "vehicles", "art_collectibles", "general"] as const;
@@ -49,7 +50,17 @@ const auctionIdSchema = z.object({
 
 const placeBidSchema = z.object({
   amount: z.number().int().positive(),
+  maxAmount: z.number().int().positive().optional(),
 });
+const listBidsQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional().default(1),
+  limit: z.coerce.number().int().positive().max(100).optional().default(20),
+});
+const BID_RATE_LIMIT_PER_MINUTE = 5;
+const BID_RATE_LIMIT_WINDOW_SECONDS = 60;
+const BID_DEDUPE_TTL_SECONDS = 10;
+const SNIPE_EXTENSION_WINDOW_MS = 5 * 60 * 1000;
+const SNIPE_EXTENSION_MS = 5 * 60 * 1000;
 
 function toAuctionResponse(auction: {
   id: string;
@@ -254,6 +265,57 @@ export async function getAuctionById(req: Request, res: Response): Promise<void>
   }
 }
 
+export async function listAuctionBids(req: Request, res: Response): Promise<void> {
+  const parsedId = auctionIdSchema.safeParse(req.params);
+  if (!parsedId.success) {
+    res.status(400).json({ status: "error", message: "Invalid auction id", issues: parsedId.error.flatten() });
+    return;
+  }
+
+  const parsedQuery = listBidsQuerySchema.safeParse(req.query);
+  if (!parsedQuery.success) {
+    res.status(400).json({ status: "error", message: "Invalid query params", issues: parsedQuery.error.flatten() });
+    return;
+  }
+
+  const { page, limit } = parsedQuery.data;
+  const skip = (page - 1) * limit;
+
+  try {
+    const [auction, items, total] = await Promise.all([
+      prisma.auction.findUnique({ where: { id: parsedId.data.id }, select: { id: true } }),
+      prisma.bid.findMany({
+        where: { auctionId: parsedId.data.id },
+        orderBy: { placedAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.bid.count({ where: { auctionId: parsedId.data.id } }),
+    ]);
+
+    if (!auction) {
+      res.status(404).json({ status: "error", message: "Auction not found" });
+      return;
+    }
+
+    res.json({
+      status: "ok",
+      data: {
+        items: items.map(toBidResponse),
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
+      },
+    });
+  } catch (error) {
+    logger.error("List auction bids failed", error, { route: "/api/v1/auctions/:id/bids" });
+    res.status(500).json({ status: "error", message: "Failed to list auction bids" });
+  }
+}
+
 export async function placeBid(req: Request, res: Response): Promise<void> {
   if (!req.user) {
     res.status(401).json({ status: "error", message: "Unauthorized" });
@@ -275,18 +337,39 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
   const auctionId = parsedId.data.id;
   const bidderId = req.user.id;
   const amount = parsedBody.data.amount;
+  const maxAmount = parsedBody.data.maxAmount;
+  const requestedMax = Math.max(amount, maxAmount ?? amount);
+
+  if (isRedisConfigured()) {
+    try {
+      const used = await consumeBidRateLimit(auctionId, bidderId, BID_RATE_LIMIT_WINDOW_SECONDS);
+      if (used > BID_RATE_LIMIT_PER_MINUTE) {
+        res.status(429).json({
+          status: "error",
+          message: "Rate limit exceeded: max 5 bids per minute for this auction",
+        });
+        return;
+      }
+
+      const dedupeClaimed = await claimBidDeduplication(auctionId, bidderId, requestedMax, BID_DEDUPE_TTL_SECONDS);
+      if (!dedupeClaimed) {
+        res.status(409).json({
+          status: "error",
+          message: "Duplicate bid request detected. Please wait and try again.",
+        });
+        return;
+      }
+    } catch (error) {
+      logger.warn("Redis bid guards unavailable; proceeding without rate-limit/dedupe", { auctionId, bidderId, error });
+    }
+  }
 
   try {
     let lastConflict = false;
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const result = await prisma.$transaction(async (tx) => {
-        const auction = await tx.auction.findUnique({
-          where: { id: auctionId },
-          include: {
-            seller: { select: { id: true, email: true } },
-          },
-        });
+        const auction = await tx.auction.findUnique({ where: { id: auctionId }, include: { seller: { select: { id: true, email: true } } } });
 
         if (!auction) {
           return { kind: "not_found" as const };
@@ -306,10 +389,44 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
 
         const minIncrement = auction.min_bid_increment ?? 500;
         const minimumAllowedBid = auction.currentPrice + minIncrement;
+        const winningBid = await tx.bid.findFirst({
+          where: { auctionId: auction.id, is_winning_bid: true },
+          orderBy: [{ placedAt: "desc" }, { amount: "desc" }],
+        });
+        const incumbentMax = winningBid ? Number(winningBid.maxProxyAmount ?? winningBid.amount) : auction.currentPrice;
 
-        if (amount < minimumAllowedBid) {
+        if (winningBid?.bidderId === bidderId) {
+          if (requestedMax <= incumbentMax) {
+            return { kind: "already_highest" as const };
+          }
+
+          await tx.bid.update({
+            where: { id: winningBid.id },
+            data: { maxProxyAmount: requestedMax, isProxyBid: true } as any,
+          });
+
+          return {
+            kind: "max_updated" as const,
+            bid: winningBid,
+            auction,
+            maxProxyAmount: requestedMax,
+          };
+        }
+
+        if (requestedMax < minimumAllowedBid) {
           return { kind: "amount_too_low" as const, minimumAllowedBid };
         }
+
+        const challengerWins = requestedMax > incumbentMax;
+        const finalWinnerId = challengerWins ? bidderId : winningBid?.bidderId ?? bidderId;
+        const finalPrice = winningBid
+          ? challengerWins
+            ? Math.min(requestedMax, incumbentMax + minIncrement)
+            : Math.min(incumbentMax, requestedMax + minIncrement)
+          : amount;
+        const remainingMs = auction.end_time.getTime() - Date.now();
+        const shouldExtend = remainingMs > 0 && remainingMs <= SNIPE_EXTENSION_WINDOW_MS;
+        const extendedEndTime = shouldExtend ? new Date(auction.end_time.getTime() + SNIPE_EXTENSION_MS) : auction.end_time;
 
         const updateAuction = await tx.auction.updateMany({
           where: {
@@ -318,9 +435,11 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
             status: "active",
           },
           data: {
-            currentPrice: amount,
-            winning_bid: amount,
-            winnerId: bidderId,
+            currentPrice: finalPrice,
+            winning_bid: finalPrice,
+            winnerId: finalWinnerId,
+            end_time: extendedEndTime,
+            snipe_extensions: shouldExtend ? { increment: 1 } : undefined,
           } as any,
         });
 
@@ -338,9 +457,35 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
             auctionId: auction.id,
             bidderId,
             amount,
-            is_winning_bid: true,
+            is_winning_bid: challengerWins || !winningBid,
+            maxProxyAmount: maxAmount ?? null,
+            isProxyBid: Boolean(maxAmount),
           } as any,
         });
+
+        let autoBid = null as {
+          id: string;
+          auctionId: string;
+          bidderId: string;
+          amount: number;
+          isProxyBid: boolean | null;
+          maxProxyAmount: number | null;
+          is_winning_bid: boolean | null;
+          placedAt: Date | null;
+        } | null;
+
+        if (winningBid && !challengerWins) {
+          autoBid = await tx.bid.create({
+            data: {
+              auctionId: auction.id,
+              bidderId: winningBid.bidderId,
+              amount: finalPrice,
+              is_winning_bid: true,
+              maxProxyAmount: winningBid.maxProxyAmount ?? winningBid.amount,
+              isProxyBid: true,
+            } as any,
+          });
+        }
 
         const updatedAuction = await tx.auction.findUnique({
           where: { id: auction.id },
@@ -349,7 +494,7 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
           },
         });
 
-        return { kind: "ok" as const, bid, auction: updatedAuction! };
+        return { kind: "ok" as const, bid, autoBid, auction: updatedAuction!, extended: shouldExtend };
       });
 
       if (result.kind === "conflict") {
@@ -386,9 +531,31 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
         return;
       }
 
+      if (result.kind === "already_highest") {
+        res.status(409).json({
+          status: "error",
+          message: "You are already the highest bidder. Increase maxAmount to update your proxy ceiling.",
+        });
+        return;
+      }
+
+      if (result.kind === "max_updated") {
+        res.status(200).json({
+          status: "ok",
+          message: "Proxy max updated",
+          data: {
+            maxProxyAmount: result.maxProxyAmount,
+            auction: toAuctionResponse(result.auction),
+          },
+        });
+        return;
+      }
+
       const bidPayload = {
         bid: toBidResponse(result.bid),
         auction: toAuctionResponse(result.auction),
+        ...(result.autoBid ? { autoBid: toBidResponse(result.autoBid) } : {}),
+        ...(result.extended ? { antiSniping: { extendedBySeconds: SNIPE_EXTENSION_MS / 1000 } } : {}),
       };
       try {
         const room = getAuctionRoom(auctionId);
