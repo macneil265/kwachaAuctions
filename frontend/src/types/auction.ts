@@ -1,0 +1,59 @@
+export type AuctionStatus =
+  | "draft"
+  | "pending_review"
+  | "rejected"
+  | "scheduled"
+  | "active"
+  | "ended"
+  | "reserve_not_met"
+  | "awaiting_payment"
+  | "escrow_held"
+  | "arranging_handover"
+  | "completed"
+  | "cancelled";
+
+export interface SellerSummary {
+  id: string;
+  email: string;
+}
+
+export interface Auction {
+  id: string;
+  sellerId: string;
+  title: string;
+  description: string;
+  category: string;
+  images: string[];
+  startingPrice: number;
+  currentPrice: number;
+  reservePrice: number | null;
+  buyItNowPrice: number | null;
+  minBidIncrement: number | null;
+  status: AuctionStatus | null;
+  startTime: string | null;
+  endTime: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  seller?: SellerSummary;
+}
+
+export interface Bid {
+  id: string;
+  auctionId: string;
+  bidderId: string;
+  amount: number;
+  isProxyBid: boolean;
+  maxProxyAmount: number | null;
+  isWinningBid: boolean;
+  placedAt: string | null;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}

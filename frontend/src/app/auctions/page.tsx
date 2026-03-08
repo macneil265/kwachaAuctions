@@ -1,0 +1,89 @@
+import { AuctionCard } from "@/components/auction-card";
+import { AuctionFiltersBar } from "@/components/auction-filters-bar";
+import { getAuctions } from "@/lib/api";
+import type { Auction } from "@/types/auction";
+
+export const metadata = {
+  title: "Auctions | KwachaAuctions",
+};
+
+interface AuctionsPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+function parseString(input: string | string[] | undefined): string {
+  return typeof input === "string" ? input : "";
+}
+
+function sortAuctions(items: Auction[], sort: string): Auction[] {
+  const sorted = [...items];
+
+  switch (sort) {
+    case "bid_desc":
+      sorted.sort((a, b) => b.currentPrice - a.currentPrice);
+      return sorted;
+    case "bid_asc":
+      sorted.sort((a, b) => a.currentPrice - b.currentPrice);
+      return sorted;
+    case "end_asc":
+      sorted.sort((a, b) => new Date(a.endTime).getTime() - new Date(b.endTime).getTime());
+      return sorted;
+    case "end_desc":
+      sorted.sort((a, b) => new Date(b.endTime).getTime() - new Date(a.endTime).getTime());
+      return sorted;
+    default:
+      return sorted;
+  }
+}
+
+export default async function AuctionsPage({ searchParams }: AuctionsPageProps) {
+  const params = await searchParams;
+  const q = parseString(params.q).trim();
+  const qNormalized = q.toLowerCase();
+  const status = parseString(params.status);
+  const category = parseString(params.category);
+  const sort = parseString(params.sort) || "created_desc";
+
+  const { items, pagination } = await getAuctions({
+    page: 1,
+    limit: 24,
+    status: status || undefined,
+    category: category || undefined,
+  });
+
+  const filtered = q
+    ? items.filter((item) => {
+        const source = `${item.title} ${item.description} ${item.category}`.toLowerCase();
+        return source.includes(qNormalized);
+      })
+    : items;
+
+  const displayItems = sortAuctions(filtered, sort);
+
+  return (
+    <section className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="mb-4">
+        <h1 className="text-2xl font-semibold" style={{ color: "var(--app-text)" }}>
+          Live Auctions
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: "var(--app-muted)" }}>
+          {pagination.total} listing(s) available
+        </p>
+      </div>
+
+      <AuctionFiltersBar q={q} status={status} category={category} sort={sort} />
+
+      {displayItems.length === 0 ? (
+        <p className="rounded-lg border p-6 text-sm" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)", color: "var(--app-muted)" }}>
+          No auctions match your current filters.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {displayItems.map((auction, index) => (
+            <AuctionCard key={auction.id} auction={auction} index={index} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
