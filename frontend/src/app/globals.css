@@ -4,7 +4,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --font-sans: var(--font-inter);
+  --font-sans: var(--font-dm-sans);
+  --font-display: var(--font-montserrat);
+  --font-ui: var(--font-arimo);
   /* Light mode */
   --bg-base: #ffffff;
   --bg-elevated: #f7f9fa;
@@ -30,6 +32,21 @@
   --app-border-subtle: var(--border-subtle);
   --app-text: var(--text-primary);
   --app-muted: var(--text-secondary);
+  --hero-overlay-horizontal: linear-gradient(90deg, rgba(8, 12, 20, 0.72) 0%, rgba(8, 12, 20, 0.42) 45%, rgba(8, 12, 20, 0.56) 100%);
+  --hero-overlay-vertical: linear-gradient(0deg, rgba(4, 8, 14, 0.64) 0%, rgba(4, 8, 14, 0.12) 50%, rgba(4, 8, 14, 0.24) 100%);
+  --hero-price-card-bg: rgba(6, 10, 16, 0.5);
+  --hero-price-card-border: rgba(255, 255, 255, 0.34);
+  --hero-panel-bg: rgba(255, 255, 255, 0.14);
+  --hero-panel-border: rgba(255, 255, 255, 0.42);
+  --hero-footer-bg: rgba(10, 14, 22, 0.5);
+  --hero-footer-border: rgba(255, 255, 255, 0.38);
+  --hero-arrow-bg: rgba(0, 0, 0, 0.36);
+  --hero-arrow-border: rgba(255, 255, 255, 0.44);
+  --hero-chip-neutral-bg: rgba(255, 255, 255, 0.94);
+  --hero-chip-neutral-text: #0f172a;
+  --hero-view-btn-text: #111827;
+  --hero-browse-btn-text: #ffffff;
+  --hero-current-bid: #34d399;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -72,8 +89,8 @@
   --bg-subtle: #1c2938;
 
   --text-primary: #e7e9ea;
-  --text-secondary: #8b98a5;
-  --text-tertiary: #4a5568;
+  --text-secondary: #d6dde4;
+  --text-tertiary: #c4ced7;
   --text-inverted: #15202b;
 
   --border-default: #2f3336;
@@ -90,6 +107,21 @@
   --app-border-subtle: var(--border-subtle);
   --app-text: var(--text-primary);
   --app-muted: var(--text-secondary);
+  --hero-overlay-horizontal: linear-gradient(90deg, rgba(3, 6, 12, 0.9) 0%, rgba(3, 6, 12, 0.64) 45%, rgba(3, 6, 12, 0.8) 100%);
+  --hero-overlay-vertical: linear-gradient(0deg, rgba(2, 4, 10, 0.74) 0%, rgba(2, 4, 10, 0.2) 50%, rgba(2, 4, 10, 0.3) 100%);
+  --hero-price-card-bg: rgba(6, 10, 18, 0.68);
+  --hero-price-card-border: rgba(255, 255, 255, 0.42);
+  --hero-panel-bg: rgba(8, 12, 22, 0.8);
+  --hero-panel-border: rgba(255, 255, 255, 0.34);
+  --hero-footer-bg: rgba(0, 0, 0, 0.62);
+  --hero-footer-border: rgba(255, 255, 255, 0.4);
+  --hero-arrow-bg: rgba(0, 0, 0, 0.44);
+  --hero-arrow-border: rgba(255, 255, 255, 0.45);
+  --hero-chip-neutral-bg: rgba(231, 233, 234, 0.92);
+  --hero-chip-neutral-text: #0f172a;
+  --hero-view-btn-text: #111827;
+  --hero-browse-btn-text: #ffffff;
+  --hero-current-bid: #4ade80;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -125,7 +157,7 @@
 
 /* Tailwind v4 theme declarations (replacement for most tailwind.config theme values). */
 @theme {
-  --font-sans: var(--font-inter), "Helvetica Neue", Arial, sans-serif;
+  --font-sans: var(--font-dm-sans), "Helvetica Neue", Arial, sans-serif;
   /* Brand */
   --color-brand-primary: #1b4f8a;
   --color-brand-accent: #1a4478;
@@ -190,6 +222,42 @@ body {
   font-family: var(--font-sans), "Helvetica Neue", Arial, sans-serif;
   background: var(--bg-base);
   color: var(--text-primary);
+}
+
+.font-display {
+  font-family: var(--font-display), "Helvetica Neue", Arial, sans-serif;
+}
+
+.font-ui {
+  font-family: var(--font-ui), "Helvetica Neue", Arial, sans-serif;
+}
+
+.hero-overlay-main {
+  background: linear-gradient(90deg, rgba(6, 10, 18, 0.86) 0%, rgba(6, 10, 18, 0.5) 48%, rgba(6, 10, 18, 0.74) 100%);
+}
+
+.dark .hero-overlay-main {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.9) 0%, rgba(2, 6, 14, 0.66) 48%, rgba(0, 0, 0, 0.86) 100%);
+}
+
+.hero-overlay-depth {
+  background: linear-gradient(0deg, rgba(2, 8, 16, 0.72) 0%, rgba(2, 8, 16, 0.14) 52%, rgba(2, 8, 16, 0.22) 100%);
+}
+
+.dark .hero-overlay-depth {
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.22) 52%, rgba(0, 0, 0, 0.3) 100%);
+}
+
+.hero-overlay-tone {
+  background:
+    radial-gradient(900px 380px at 22% 28%, rgba(29, 78, 216, 0.2), transparent 62%),
+    radial-gradient(780px 320px at 82% 18%, rgba(245, 158, 11, 0.14), transparent 58%);
+}
+
+.dark .hero-overlay-tone {
+  background:
+    radial-gradient(900px 380px at 22% 28%, rgba(37, 99, 235, 0.24), transparent 62%),
+    radial-gradient(780px 320px at 82% 18%, rgba(234, 179, 8, 0.1), transparent 58%);
 }
 
 a {

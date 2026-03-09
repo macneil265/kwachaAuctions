@@ -31,6 +31,12 @@ const envSchema = z.object({
   JWT_ACCESS_EXPIRES_IN: optionalString.default("15m"),
   JWT_REFRESH_SECRET: optionalString,
   JWT_REFRESH_EXPIRES_IN: optionalString.default("7d"),
+  OAUTH_GOOGLE_CLIENT_ID: optionalString,
+  OAUTH_GOOGLE_CLIENT_SECRET: optionalString,
+  OAUTH_GOOGLE_REDIRECT_URI: optionalString,
+  OAUTH_FACEBOOK_CLIENT_ID: optionalString,
+  OAUTH_FACEBOOK_CLIENT_SECRET: optionalString,
+  OAUTH_FACEBOOK_REDIRECT_URI: optionalString,
   DB_IP_FAMILY: z
     .preprocess((value) => {
       if (typeof value === "string" && value.trim() === "") {

@@ -1,5 +1,5 @@
-import { AuctionCard } from "@/components/auction-card";
-import { AuctionFiltersBar } from "@/components/auction-filters-bar";
+import { AuctionCard } from "@/components/auctions/auction-card";
+import { AuctionFiltersBar } from "@/components/auctions/auction-filters-bar";
 import { getAuctions } from "@/lib/api";
 import type { Auction } from "@/types/auction";
 

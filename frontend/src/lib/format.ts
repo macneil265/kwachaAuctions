@@ -1,9 +1,10 @@
 export function formatCurrency(value: number): string {
-  return new Intl.NumberFormat("en-MW", {
-    style: "currency",
-    currency: "MWK",
-    maximumFractionDigits: 0,
-  }).format(value);
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const formatted = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safeValue);
+  return `MK${formatted}`;
 }
 
 export function formatDate(value: string | null): string {

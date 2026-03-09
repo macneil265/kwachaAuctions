@@ -75,12 +75,17 @@ function toAuctionResponse(auction: {
   buyItNowPrice: number | null;
   min_bid_increment: number | null;
   status: AuctionStatus | null;
+  winnerId: string | null;
+  winning_bid: number | null;
   start_time: Date | null;
   end_time: Date;
   createdAt: Date | null;
   updatedAt: Date | null;
   seller?: { id: string; email: string };
+  _count?: { bids?: number };
 }) {
+  const bidCount = auction._count?.bids ?? 0;
+  const finalPrice = auction.winning_bid ?? auction.currentPrice;
   return {
     id: auction.id,
     sellerId: auction.sellerId,
@@ -94,6 +99,9 @@ function toAuctionResponse(auction: {
     buyItNowPrice: auction.buyItNowPrice,
     minBidIncrement: auction.min_bid_increment,
     status: auction.status,
+    bidCount,
+    finalPrice,
+    hasWinner: Boolean(auction.winnerId),
     startTime: auction.start_time,
     endTime: auction.end_time,
     createdAt: auction.createdAt,
@@ -169,6 +177,9 @@ export async function createAuction(req: Request, res: Response): Promise<void> 
         seller: {
           select: { id: true, email: true },
         },
+        _count: {
+          select: { bids: true },
+        },
       },
     });
 
@@ -198,6 +209,7 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
       ...(status ? { status } : {}),
       ...(category ? { category } : {}),
       ...(sellerId ? { sellerId } : {}),
+      ...(status === "active" ? { end_time: { gt: new Date() } } : {}),
     };
 
     const [items, total] = await Promise.all([
@@ -209,6 +221,9 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
         include: {
           seller: {
             select: { id: true, email: true },
+          },
+          _count: {
+            select: { bids: true },
           },
         },
       }),
@@ -246,6 +261,9 @@ export async function getAuctionById(req: Request, res: Response): Promise<void>
       include: {
         seller: {
           select: { id: true, email: true },
+        },
+        _count: {
+          select: { bids: true },
         },
       },
     });

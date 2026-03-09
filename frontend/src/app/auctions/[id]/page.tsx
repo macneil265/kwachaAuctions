@@ -1,4 +1,4 @@
-import { RealtimeAuctionPanel } from "@/components/realtime-auction-panel";
+import { RealtimeAuctionPanel } from "@/components/auctions/realtime-auction-panel";
 import { getAuctionBids, getAuctionById } from "@/lib/api";
 
 interface AuctionDetailPageProps {

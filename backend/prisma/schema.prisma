@@ -35,8 +35,29 @@ model User {
   transactionsAsPayee                            Transaction[]    @relation("TransactionPayee")
   transactionsAsPayer                            Transaction[]    @relation("TransactionPayer")
   watchlist                                      watchlist[]
+  authIdentities                                 AuthIdentity[]
 
   @@map("users")
+}
+
+model AuthIdentity {
+  id                 String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String         @map("user_id") @db.Uuid
+  provider           oauth_provider
+  providerUserId     String         @map("provider_user_id")
+  providerEmail      String?        @map("provider_email")
+  accessTokenEnc     String?        @map("access_token_enc")
+  refreshTokenEnc    String?        @map("refresh_token_enc")
+  tokenExpiresAt     DateTime?      @map("token_expires_at") @db.Timestamptz(6)
+  scope              String?
+  createdAt          DateTime?      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime?      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user               User           @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([provider, providerUserId], map: "uq_auth_identity_provider_user")
+  @@unique([userId, provider], map: "uq_auth_identity_user_provider")
+  @@index([userId], map: "idx_auth_identity_user")
+  @@map("auth_identities")
 }
 
 model Auction {
@@ -317,6 +338,12 @@ enum transaction_status {
   completed
   failed
   refunded
+}
+
+enum oauth_provider {
+  google
+  x
+  facebook
 }
 
 enum transaction_type {

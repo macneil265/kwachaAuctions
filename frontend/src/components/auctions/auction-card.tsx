@@ -1,0 +1,94 @@
+import { ArrowUpRight } from "lucide-react";
+import { IconLink } from "@/components/ui/icon-button";
+import { formatCurrency, formatDate } from "@/lib/format";
+import { resolveAuctionImage } from "@/lib/utils";
+import type { Auction } from "@/types/auction";
+
+interface AuctionCardProps {
+  auction: Auction;
+  index?: number;
+}
+
+function getStatusStyles(status: Auction["status"]) {
+  if (status === "active") {
+    return {
+      background: "var(--color-success-muted)",
+      color: "var(--color-success)",
+      borderColor: "var(--color-success)",
+    };
+  }
+  if (status === "ended" || status === "cancelled" || status === "rejected") {
+    return {
+      background: "var(--color-danger-muted)",
+      color: "var(--color-danger)",
+      borderColor: "var(--color-danger)",
+    };
+  }
+
+  return {
+    background: "var(--color-surface-muted)",
+    color: "var(--app-muted)",
+    borderColor: "var(--app-border)",
+  };
+}
+
+export function AuctionCard({ auction }: AuctionCardProps) {
+  const coverImage = resolveAuctionImage(auction.images);
+  const statusStyles = getStatusStyles(auction.status);
+  const primaryAmount = auction.status === "ended" ? (auction.finalPrice ?? auction.currentPrice) : auction.currentPrice;
+
+  return (
+    <article className="rounded-lg border p-5" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
+      <div className="mb-4 overflow-hidden rounded-md border" style={{ borderColor: "var(--app-border)" }}>
+        <img
+          src={coverImage}
+          alt={auction.title}
+          className="h-40 w-full object-cover"
+          loading="lazy"
+        />
+      </div>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h3 className="font-display text-base font-semibold" style={{ color: "var(--app-text)" }}>
+          {auction.title}
+        </h3>
+        <span
+          className="font-ui rounded-md border px-2 py-1 text-xs font-medium"
+          style={{ background: statusStyles.background, color: statusStyles.color, borderColor: statusStyles.borderColor }}
+        >
+          {auction.status ?? "unknown"}
+        </span>
+      </div>
+
+      <p className="font-ui mb-4 line-clamp-2 text-sm" style={{ color: "var(--app-muted)" }}>
+        {auction.description}
+      </p>
+
+      <dl className="font-ui space-y-2 text-sm">
+        <div className="flex justify-between">
+          <dt className="uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>
+            {auction.status === "ended" ? "Final Price" : "Current Bid"}
+          </dt>
+          <dd className="font-display font-bold" style={{ color: "var(--color-success)" }}>
+            {formatCurrency(primaryAmount)}
+          </dd>
+        </div>
+        {auction.status === "ended" ? (
+          <div className="flex justify-between">
+            <dt className="uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>
+              Bids Placed
+            </dt>
+            <dd style={{ color: "var(--app-text)" }}>{auction.bidCount ?? 0}</dd>
+          </div>
+        ) : null}
+        <div className="flex justify-between">
+          <dt className="uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>Ends</dt>
+          <dd style={{ color: "var(--app-text)" }}>{formatDate(auction.endTime)}</dd>
+        </div>
+      </dl>
+
+      <div className="mt-5 flex justify-end">
+        <IconLink label="Open Auction" href={`/auctions/${auction.id}`} icon={<ArrowUpRight size={16} />} />
+      </div>
+    </article>
+  );
+}

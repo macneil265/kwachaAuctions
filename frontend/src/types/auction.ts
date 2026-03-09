@@ -30,6 +30,9 @@ export interface Auction {
   buyItNowPrice: number | null;
   minBidIncrement: number | null;
   status: AuctionStatus | null;
+  bidCount?: number;
+  finalPrice?: number;
+  hasWinner?: boolean;
   startTime: string | null;
   endTime: string;
   createdAt: string | null;
