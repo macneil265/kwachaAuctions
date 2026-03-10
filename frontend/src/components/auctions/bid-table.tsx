@@ -32,7 +32,7 @@ export function BidTable({ bids }: BidTableProps) {
                 {formatCurrency(bid.amount)}
               </td>
               <td className="px-4 py-3" style={{ color: "var(--app-muted)" }}>
-                {bid.bidderId.slice(0, 8)}...
+                {bid.bidderAlias}
               </td>
               <td className="px-4 py-3" style={{ color: "var(--app-muted)" }}>
                 {bid.isProxyBid ? "Proxy" : "Manual"}

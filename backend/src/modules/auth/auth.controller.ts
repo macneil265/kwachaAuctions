@@ -6,6 +6,8 @@ import { env } from "../../core/config/env";
 import { logger } from "../../core/config/logger";
 import { prisma } from "../../core/config/prisma";
 import { getRedis, isRedisConfigured } from "../../core/config/redis";
+import { clearCsrfToken, issueCsrfToken } from "../../core/security/csrf";
+import { encryptSecret } from "../../core/utils/encryption";
 import {
   createRefreshTokenId,
   getRefreshSession,
@@ -32,11 +34,14 @@ const loginSchema = z.object({
 });
 
 const refreshSchema = z.object({
-  refreshToken: z.string().min(20),
+  refreshToken: z.string().min(20).optional(),
 });
 
 const logoutSchema = z.object({
-  refreshToken: z.string().min(20),
+  refreshToken: z.string().min(20).optional(),
+});
+const completeProfileSchema = z.object({
+  role: z.enum(["buyer", "seller"]),
 });
 
 const oauthProviders = ["google", "facebook"] as const;
@@ -80,10 +85,86 @@ interface OAuthStatePayload {
 type OauthExchangePayload = {
   userId: string;
   email: string;
+  requiresProfileCompletion?: boolean;
 };
 
 const oauthExchangeMemory = new Map<string, { payload: OauthExchangePayload; expiresAt: number }>();
 const OAUTH_EXCHANGE_TTL_SECONDS = 120;
+const ACCESS_COOKIE_NAME = "kwacha_access_token";
+const REFRESH_COOKIE_NAME = "kwacha_refresh_token";
+const DEFAULT_AUTH_REDIRECT = "/auctions";
+
+function parseCookie(req: Request, name: string): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(";").map((chunk) => chunk.trim());
+  for (const part of parts) {
+    const [key, ...valueParts] = part.split("=");
+    if (key === name) {
+      const raw = valueParts.join("=");
+      return raw ? decodeURIComponent(raw) : null;
+    }
+  }
+  return null;
+}
+
+function normalizeAuthRedirectPath(path?: string): string {
+  if (!path || !path.startsWith("/") || path.startsWith("//")) {
+    return DEFAULT_AUTH_REDIRECT;
+  }
+
+  if (
+    path === "/"
+    || path === "/auth"
+    || path === "/auctions"
+    || path.startsWith("/auctions/")
+    || path === "/sell"
+    || path === "/dashboard/seller"
+    || path.startsWith("/dashboard/admin")
+  ) {
+    return path;
+  }
+
+  return DEFAULT_AUTH_REDIRECT;
+}
+
+function setRefreshCookie(res: Response, refreshToken: string): void {
+  res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+    httpOnly: true,
+    secure: env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/v1/auth",
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+}
+
+function setAccessCookie(res: Response, accessToken: string): void {
+  res.cookie(ACCESS_COOKIE_NAME, accessToken, {
+    httpOnly: true,
+    secure: env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 15 * 60 * 1000,
+  });
+}
+
+function clearRefreshCookie(res: Response): void {
+  res.clearCookie(REFRESH_COOKIE_NAME, {
+    httpOnly: true,
+    secure: env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/v1/auth",
+  });
+}
+
+function clearAccessCookie(res: Response): void {
+  res.clearCookie(ACCESS_COOKIE_NAME, {
+    httpOnly: true,
+    secure: env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  });
+}
 
 async function saveOauthExchangeCode(payload: OauthExchangePayload): Promise<string> {
   const code = randomUUID();
@@ -116,7 +197,11 @@ async function consumeOauthExchangeCode(code: string): Promise<OauthExchangePayl
     if (typeof raw === "object" && raw !== null) {
       const record = raw as Record<string, unknown>;
       if (typeof record.userId === "string" && typeof record.email === "string") {
-        return { userId: record.userId, email: record.email };
+        return {
+          userId: record.userId,
+          email: record.email,
+          requiresProfileCompletion: Boolean(record.requiresProfileCompletion),
+        };
       }
     }
     return null;
@@ -315,12 +400,14 @@ export async function register(req: Request, res: Response): Promise<void> {
   });
 
   const tokens = await issueTokenPair({ id: user.id, email: user.email });
+  setAccessCookie(res, tokens.accessToken);
+  setRefreshCookie(res, tokens.refreshToken);
+  issueCsrfToken(res);
 
   res.status(201).json({
     status: "ok",
     message: "Registration successful",
     data: {
-      ...tokens,
       user: sanitizeUser(user),
     },
   });
@@ -360,12 +447,14 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   const tokens = await issueTokenPair({ id: user.id, email: user.email });
+  setAccessCookie(res, tokens.accessToken);
+  setRefreshCookie(res, tokens.refreshToken);
+  issueCsrfToken(res);
 
   res.json({
     status: "ok",
     message: "Login successful",
     data: {
-      ...tokens,
       user: sanitizeUser(user),
     },
   });
@@ -398,16 +487,55 @@ export async function me(req: Request, res: Response): Promise<void> {
   });
 }
 
-export async function refresh(req: Request, res: Response): Promise<void> {
-  const parsed = refreshSchema.safeParse(req.body);
+export async function completeProfile(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
+  const parsed = completeProfileSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ status: "error", message: "Invalid request body", issues: parsed.error.flatten() });
     return;
   }
 
+  const roles = parsed.data.role === "seller" ? (["buyer", "seller"] as const) : (["buyer"] as const);
+
+  const user = await prisma.user.update({
+    where: { id: req.user.id },
+    data: { roles: roles as any },
+    include: {
+      authIdentities: {
+        select: { provider: true },
+      },
+    },
+  });
+
+  res.json({
+    status: "ok",
+    message: "Profile updated",
+    data: {
+      user: sanitizeUser(user),
+    },
+  });
+}
+
+export async function refresh(req: Request, res: Response): Promise<void> {
+  const parsed = refreshSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ status: "error", message: "Invalid request body", issues: parsed.error.flatten() });
+    return;
+  }
+
+  const refreshToken = parsed.data.refreshToken ?? parseCookie(req, REFRESH_COOKIE_NAME);
+  if (!refreshToken) {
+    res.status(401).json({ status: "error", message: "Refresh token is missing" });
+    return;
+  }
+
   let payload;
   try {
-    payload = verifyRefreshToken(parsed.data.refreshToken);
+    payload = verifyRefreshToken(refreshToken);
   } catch {
     res.status(401).json({ status: "error", message: "Invalid refresh token" });
     return;
@@ -444,28 +572,39 @@ export async function refresh(req: Request, res: Response): Promise<void> {
 
   await revokeRefreshSession(payload.jti);
   const tokens = await issueTokenPair({ id: user.id, email: user.email });
+  setAccessCookie(res, tokens.accessToken);
+  setRefreshCookie(res, tokens.refreshToken);
+  issueCsrfToken(res);
 
   res.json({
     status: "ok",
     message: "Token refreshed",
-    data: tokens,
+    data: {
+      user: sanitizeUser(user),
+    },
   });
 }
 
 export async function logout(req: Request, res: Response): Promise<void> {
-  const parsed = logoutSchema.safeParse(req.body);
+  const parsed = logoutSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ status: "error", message: "Invalid request body", issues: parsed.error.flatten() });
     return;
   }
 
   try {
-    const payload = verifyRefreshToken(parsed.data.refreshToken);
-    await revokeRefreshSession(payload.jti);
+    const refreshToken = parsed.data.refreshToken ?? parseCookie(req, REFRESH_COOKIE_NAME);
+    if (refreshToken) {
+      const payload = verifyRefreshToken(refreshToken);
+      await revokeRefreshSession(payload.jti);
+    }
   } catch {
     // Keep logout idempotent.
   }
 
+  clearAccessCookie(res);
+  clearRefreshCookie(res);
+  clearCsrfToken(res);
   res.json({ status: "ok", message: "Logged out" });
 }
 
@@ -479,6 +618,11 @@ export async function listAuthProviders(_req: Request, res: Response): Promise<v
     status: "ok",
     data: { providers },
   });
+}
+
+export async function csrfToken(_req: Request, res: Response): Promise<void> {
+  issueCsrfToken(res);
+  res.json({ status: "ok", data: { csrf: true } });
 }
 
 export async function linkAuthProvider(req: Request, res: Response): Promise<void> {
@@ -518,7 +662,12 @@ export async function linkAuthProvider(req: Request, res: Response): Promise<voi
     return;
   }
 
-  const state = signOAuthState({ userId: req.user.id, intent: "link", provider: parsed.data.provider, returnTo: bodyParsed.data.returnTo });
+  const state = signOAuthState({
+    userId: req.user.id,
+    intent: "link",
+    provider: parsed.data.provider,
+    returnTo: normalizeAuthRedirectPath(bodyParsed.data.returnTo),
+  });
 
   const params = new URLSearchParams();
   if (parsed.data.provider === "google") {
@@ -570,7 +719,7 @@ export async function startGoogleSignIn(req: Request, res: Response): Promise<vo
     return;
   }
 
-  const state = signOAuthState({ intent: "signin", provider: "google", returnTo: bodyParsed.data.returnTo });
+  const state = signOAuthState({ intent: "signin", provider: "google", returnTo: normalizeAuthRedirectPath(bodyParsed.data.returnTo) });
   const params = new URLSearchParams({
     client_id: process.env.OAUTH_GOOGLE_CLIENT_ID!,
     redirect_uri: process.env.OAUTH_GOOGLE_REDIRECT_URI!,
@@ -608,7 +757,7 @@ export async function startFacebookSignIn(req: Request, res: Response): Promise<
     return;
   }
 
-  const state = signOAuthState({ intent: "signin", provider: "facebook", returnTo: bodyParsed.data.returnTo });
+  const state = signOAuthState({ intent: "signin", provider: "facebook", returnTo: normalizeAuthRedirectPath(bodyParsed.data.returnTo) });
   const params = new URLSearchParams({
     client_id: process.env.OAUTH_FACEBOOK_CLIENT_ID!,
     redirect_uri: process.env.OAUTH_FACEBOOK_REDIRECT_URI!,
@@ -767,22 +916,22 @@ export async function googleOAuthCallback(req: Request, res: Response): Promise<
           provider: "google",
           providerUserId: profile.sub,
           providerEmail: profile.email ?? null,
-          accessTokenEnc: tokenData.access_token,
-          refreshTokenEnc: tokenData.refresh_token ?? null,
+          accessTokenEnc: encryptSecret(tokenData.access_token),
+          refreshTokenEnc: encryptSecret(tokenData.refresh_token ?? null),
           tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
           scope: tokenData.scope ?? null,
         },
         update: {
           providerUserId: profile.sub,
           providerEmail: profile.email ?? null,
-          accessTokenEnc: tokenData.access_token,
-          refreshTokenEnc: tokenData.refresh_token ?? undefined,
+          accessTokenEnc: encryptSecret(tokenData.access_token),
+          refreshTokenEnc: tokenData.refresh_token ? encryptSecret(tokenData.refresh_token) : undefined,
           tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
           scope: tokenData.scope ?? null,
         },
       });
 
-      const redirectPath = statePayload.returnTo && statePayload.returnTo.startsWith("/") ? statePayload.returnTo : "/auth";
+      const redirectPath = normalizeAuthRedirectPath(statePayload.returnTo || "/auth");
       const redirectUrl = new URL(redirectPath, env.FRONTEND_URL);
       redirectUrl.searchParams.set("oauth", "google");
       redirectUrl.searchParams.set("status", "linked");
@@ -791,6 +940,7 @@ export async function googleOAuthCallback(req: Request, res: Response): Promise<
     }
 
     let authUser: { id: string; email: string } | null = null;
+    let socialUserCreated = false;
     if (existingIdentity?.user?.id && existingIdentity.user.email) {
       authUser = { id: existingIdentity.user.id, email: existingIdentity.user.email };
     } else if (profile.email) {
@@ -817,6 +967,7 @@ export async function googleOAuthCallback(req: Request, res: Response): Promise<
         } as any,
       });
       authUser = { id: createdUser.id, email: createdUser.email };
+      socialUserCreated = true;
     }
 
     await prisma.authIdentity.upsert({
@@ -831,29 +982,31 @@ export async function googleOAuthCallback(req: Request, res: Response): Promise<
         provider: "google",
         providerUserId: profile.sub,
         providerEmail: profile.email ?? null,
-        accessTokenEnc: tokenData.access_token,
-        refreshTokenEnc: tokenData.refresh_token ?? null,
+        accessTokenEnc: encryptSecret(tokenData.access_token),
+        refreshTokenEnc: encryptSecret(tokenData.refresh_token ?? null),
         tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
         scope: tokenData.scope ?? null,
       },
       update: {
         providerUserId: profile.sub,
         providerEmail: profile.email ?? null,
-        accessTokenEnc: tokenData.access_token,
-        refreshTokenEnc: tokenData.refresh_token ?? undefined,
+        accessTokenEnc: encryptSecret(tokenData.access_token),
+        refreshTokenEnc: tokenData.refresh_token ? encryptSecret(tokenData.refresh_token) : undefined,
         tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
         scope: tokenData.scope ?? null,
       },
     });
 
-    const exchangeCode = await saveOauthExchangeCode({ userId: authUser.id, email: authUser.email });
+    const exchangeCode = await saveOauthExchangeCode({
+      userId: authUser.id,
+      email: authUser.email,
+      requiresProfileCompletion: socialUserCreated,
+    });
     const redirectUrl = new URL("/auth", env.FRONTEND_URL);
     redirectUrl.searchParams.set("oauth", "google");
     redirectUrl.searchParams.set("status", "signed_in");
     redirectUrl.searchParams.set("code", exchangeCode);
-    if (statePayload.returnTo && statePayload.returnTo.startsWith("/")) {
-      redirectUrl.searchParams.set("next", statePayload.returnTo);
-    }
+    redirectUrl.searchParams.set("next", normalizeAuthRedirectPath(statePayload.returnTo));
     res.redirect(redirectUrl.toString());
   } catch (error) {
     logger.error("Google OAuth callback failed", error, {
@@ -973,7 +1126,7 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
           provider: "facebook",
           providerUserId: profile.id,
           providerEmail: providerEmail ?? null,
-          accessTokenEnc: tokenData.access_token,
+          accessTokenEnc: encryptSecret(tokenData.access_token),
           refreshTokenEnc: null,
           tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
           scope: "email,public_profile",
@@ -981,13 +1134,13 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
         update: {
           providerUserId: profile.id,
           providerEmail: providerEmail ?? null,
-          accessTokenEnc: tokenData.access_token,
+          accessTokenEnc: encryptSecret(tokenData.access_token),
           tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
           scope: "email,public_profile",
         },
       });
 
-      const redirectPath = statePayload.returnTo && statePayload.returnTo.startsWith("/") ? statePayload.returnTo : "/auth";
+      const redirectPath = normalizeAuthRedirectPath(statePayload.returnTo || "/auth");
       const redirectUrl = new URL(redirectPath, env.FRONTEND_URL);
       redirectUrl.searchParams.set("oauth", "facebook");
       redirectUrl.searchParams.set("status", "linked");
@@ -996,6 +1149,7 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
     }
 
     let authUser: { id: string; email: string } | null = null;
+    let socialUserCreated = false;
     if (existingIdentity?.user?.id && existingIdentity.user.email) {
       authUser = { id: existingIdentity.user.id, email: existingIdentity.user.email };
     } else if (providerEmail) {
@@ -1022,6 +1176,7 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
         } as any,
       });
       authUser = { id: createdUser.id, email: createdUser.email };
+      socialUserCreated = true;
     }
 
     await prisma.authIdentity.upsert({
@@ -1036,7 +1191,7 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
         provider: "facebook",
         providerUserId: profile.id,
         providerEmail: providerEmail ?? null,
-        accessTokenEnc: tokenData.access_token,
+        accessTokenEnc: encryptSecret(tokenData.access_token),
         refreshTokenEnc: null,
         tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
         scope: "email,public_profile",
@@ -1044,20 +1199,22 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
       update: {
         providerUserId: profile.id,
         providerEmail: providerEmail ?? null,
-        accessTokenEnc: tokenData.access_token,
+        accessTokenEnc: encryptSecret(tokenData.access_token),
         tokenExpiresAt: tokenData.expires_in ? new Date(Date.now() + tokenData.expires_in * 1000) : null,
         scope: "email,public_profile",
       },
     });
 
-    const exchangeCode = await saveOauthExchangeCode({ userId: authUser.id, email: authUser.email });
+    const exchangeCode = await saveOauthExchangeCode({
+      userId: authUser.id,
+      email: authUser.email,
+      requiresProfileCompletion: socialUserCreated,
+    });
     const redirectUrl = new URL("/auth", env.FRONTEND_URL);
     redirectUrl.searchParams.set("oauth", "facebook");
     redirectUrl.searchParams.set("status", "signed_in");
     redirectUrl.searchParams.set("code", exchangeCode);
-    if (statePayload.returnTo && statePayload.returnTo.startsWith("/")) {
-      redirectUrl.searchParams.set("next", statePayload.returnTo);
-    }
+    redirectUrl.searchParams.set("next", normalizeAuthRedirectPath(statePayload.returnTo));
     res.redirect(redirectUrl.toString());
   } catch (error) {
     logger.error("Facebook OAuth callback failed", error, {
@@ -1091,11 +1248,14 @@ export async function exchangeOAuthCode(req: Request, res: Response): Promise<vo
   }
 
   const tokens = await issueTokenPair({ id: user.id, email: user.email });
+  setAccessCookie(res, tokens.accessToken);
+  setRefreshCookie(res, tokens.refreshToken);
+  issueCsrfToken(res);
   res.json({
     status: "ok",
     data: {
-      ...tokens,
       user: sanitizeUser(user),
+      requiresProfileCompletion: Boolean(payload.requiresProfileCompletion),
     },
   });
 }

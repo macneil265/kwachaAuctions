@@ -4,11 +4,67 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { clearAuthSession, getAccessToken, setAuthSession } from "@/lib/auth-storage";
-import { ApiRequestError, createFacebookSignInIntent, createGoogleSignInIntent, createProviderLinkIntent, exchangeOAuthCode, listAuthProviders, loginUser, type OAuthProvider, registerUser } from "@/lib/api";
+import { clearAuthSession, hasStoredSession, setAuthSession } from "@/lib/auth-storage";
+import { ApiRequestError, completeProfile as completeSocialProfile, createFacebookSignInIntent, createGoogleSignInIntent, createProviderLinkIntent, exchangeOAuthCode, listAuthProviders, loginUser, type OAuthProvider, registerUser } from "@/lib/api";
 
 type AuthMode = "login" | "register";
 type Role = "buyer" | "seller";
+const DEFAULT_NEXT_PATH = "/auctions";
+const OAUTH_STATUS_MESSAGES: Record<string, string> = {
+  token_exchange_failed: "The provider sign-in could not be completed.",
+  profile_fetch_failed: "We could not verify your provider profile.",
+  profile_invalid: "The provider did not return a valid profile.",
+  identity_already_linked: "That social account is already linked to another user.",
+  email_required: "That provider account does not have a usable email address.",
+  network_or_provider_error: "The provider is unavailable right now. Try again.",
+  access_denied: "The provider sign-in request was denied.",
+};
+
+function getOAuthErrorMessage(provider: OAuthProvider, reason: string | null): string {
+  const providerLabel = provider[0].toUpperCase() + provider.slice(1);
+  const mapped = reason ? OAUTH_STATUS_MESSAGES[reason] : null;
+  return mapped ? `${providerLabel}: ${mapped}` : `${providerLabel}: sign-in failed. Try again.`;
+}
+
+function normalizeNextPath(path: string | null | undefined): string {
+  if (!path || !path.startsWith("/") || path.startsWith("//")) {
+    return DEFAULT_NEXT_PATH;
+  }
+
+  if (
+    path === "/"
+    || path === "/auth"
+    || path === "/auctions"
+    || path.startsWith("/auctions/")
+    || path === "/sell"
+    || path === "/dashboard/seller"
+    || path.startsWith("/dashboard/admin")
+  ) {
+    return path;
+  }
+
+  return DEFAULT_NEXT_PATH;
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4">
+      <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6.1-2.8-6.1-6.1s2.8-6.1 6.1-6.1c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3 14.5 2 12 2 6.8 2 2.6 6.2 2.6 11.4s4.2 9.4 9.4 9.4c5.4 0 9-3.8 9-9.2 0-.6-.1-1-.1-1.4H12z" />
+      <path fill="#34A853" d="M3.7 7.5l3.2 2.3c.9-1.8 2.8-3 5.1-3 1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3 14.5 2 12 2 8.4 2 5.3 4 3.7 7.5z" />
+      <path fill="#4A90E2" d="M12 20.8c2.4 0 4.5-.8 6-2.2l-2.8-2.3c-.8.6-1.8 1-3.2 1-2.4 0-4.3-1.5-5-3.5l-3.2 2.5C5.4 19.1 8.4 20.8 12 20.8z" />
+      <path fill="#FBBC05" d="M3 12c0-1 .2-1.9.6-2.8L.4 6.7C-.2 7.9-.6 9.2-.6 10.6s.4 2.8 1 3.9l3.3-2.5C3.2 13.1 3 12.6 3 12z" />
+    </svg>
+  );
+}
+
+function FacebookIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4">
+      <circle cx="12" cy="12" r="10" fill="#1877F2" />
+      <path fill="#FFFFFF" d="M13.2 20v-7h2.3l.4-2.8h-2.7V8.4c0-.8.2-1.4 1.4-1.4H16V4.6c-.2 0-.9-.1-1.8-.1-1.8 0-3 .9-3 3.1v1.7H9v2.8h2.3v7h1.9z" />
+    </svg>
+  );
+}
 
 export default function AuthPage() {
   const router = useRouter();
@@ -22,9 +78,12 @@ export default function AuthPage() {
   const [socialLoading, setSocialLoading] = useState<OAuthProvider | null>(null);
   const [enabledProviders, setEnabledProviders] = useState<OAuthProvider[]>([]);
   const [socialMessage, setSocialMessage] = useState("");
-  const [nextPath, setNextPath] = useState("/auctions");
+  const [nextPath, setNextPath] = useState(DEFAULT_NEXT_PATH);
   const [oauthCode, setOauthCode] = useState<string | null>(null);
   const [oauthStatus, setOauthStatus] = useState<string | null>(null);
+  const [needsProfileCompletion, setNeedsProfileCompletion] = useState(false);
+  const [completionRole, setCompletionRole] = useState<Role>("buyer");
+  const [completingProfile, setCompletingProfile] = useState(false);
   const oauthExchangeStarted = useRef(false);
 
   useEffect(() => {
@@ -36,7 +95,7 @@ export default function AuthPage() {
     const oauthStatusParam = params.get("status");
     const oauthReason = params.get("reason");
     const oauthCodeParam = params.get("code");
-    setNextPath(value || "/auctions");
+    setNextPath(normalizeNextPath(value));
     setOauthStatus(oauthStatusParam);
     setOauthCode(oauthCodeParam);
     if (modeParam === "register") {
@@ -46,7 +105,7 @@ export default function AuthPage() {
       setSocialMessage(`${oauth[0].toUpperCase()}${oauth.slice(1)} account linked successfully.`);
     }
     if (oauthStatusParam === "error" && (oauth === "google" || oauth === "facebook")) {
-      setSocialMessage(`${oauth[0].toUpperCase()}${oauth.slice(1)} flow failed${oauthReason ? ` (${oauthReason})` : ""}.`);
+      setSocialMessage(getOAuthErrorMessage(oauth, oauthReason));
     }
 
     // OAuth code is one-time-use. Remove callback params from URL immediately
@@ -89,8 +148,6 @@ export default function AuthPage() {
       try {
         const payload = await exchangeOAuthCode({ code: oauthCode });
         setAuthSession({
-          accessToken: payload.accessToken,
-          refreshToken: payload.refreshToken,
           user: {
             id: payload.user.id,
             email: payload.user.email,
@@ -99,7 +156,11 @@ export default function AuthPage() {
             authProviders: payload.user.authProviders,
           },
         });
-        const target = nextPath || "/auctions";
+        if (payload.requiresProfileCompletion) {
+          setNeedsProfileCompletion(true);
+          return;
+        }
+        const target = normalizeNextPath(nextPath);
         router.replace(target);
         router.refresh();
       } catch (err) {
@@ -126,8 +187,6 @@ export default function AuthPage() {
           : await registerUser({ name: name.trim(), email: email.trim(), password, role });
 
       setAuthSession({
-        accessToken: payload.accessToken,
-        refreshToken: payload.refreshToken,
         user: {
           id: payload.user.id,
           email: payload.user.email,
@@ -136,7 +195,7 @@ export default function AuthPage() {
         },
       });
 
-      router.push(nextPath);
+      router.push(normalizeNextPath(nextPath));
       router.refresh();
     } catch (err) {
       clearAuthSession();
@@ -150,16 +209,52 @@ export default function AuthPage() {
     }
   }
 
+  async function onCompleteProfileSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!hasStoredSession()) {
+      setError("Session expired. Please sign in again.");
+      setNeedsProfileCompletion(false);
+      return;
+    }
+
+    setCompletingProfile(true);
+    setError("");
+    try {
+      const payload = await completeSocialProfile({ role: completionRole });
+      setAuthSession({
+        user: {
+          id: payload.user.id,
+          email: payload.user.email,
+          name: payload.user.name,
+          roles: payload.user.roles,
+          authProviders: payload.user.authProviders,
+        },
+      });
+      setNeedsProfileCompletion(false);
+      const target = normalizeNextPath(nextPath);
+      router.replace(target);
+      router.refresh();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        setError(err.message);
+      } else {
+        setError("Unable to complete profile.");
+      }
+    } finally {
+      setCompletingProfile(false);
+    }
+  }
+
   async function onGoogleClick() {
-    const accessToken = getAccessToken();
+    const hasSession = hasStoredSession();
 
     setError("");
     setSocialMessage("");
     setSocialLoading("google");
     try {
-      const data = accessToken
-        ? await createProviderLinkIntent({ provider: "google", accessToken })
-        : await createGoogleSignInIntent({ returnTo: nextPath || "/auctions" });
+      const data = hasSession
+        ? await createProviderLinkIntent({ provider: "google", accessToken: "" })
+        : await createGoogleSignInIntent({ returnTo: normalizeNextPath(nextPath) });
       if (!data.authorizationUrl) {
         setError("Google OAuth authorization URL was not returned.");
         return;
@@ -176,15 +271,15 @@ export default function AuthPage() {
   }
 
   async function onFacebookClick() {
-    const accessToken = getAccessToken();
+    const hasSession = hasStoredSession();
 
     setError("");
     setSocialMessage("");
     setSocialLoading("facebook");
     try {
-      const data = accessToken
-        ? await createProviderLinkIntent({ provider: "facebook", accessToken })
-        : await createFacebookSignInIntent({ returnTo: nextPath || "/auctions" });
+      const data = hasSession
+        ? await createProviderLinkIntent({ provider: "facebook", accessToken: "" })
+        : await createFacebookSignInIntent({ returnTo: normalizeNextPath(nextPath) });
       if (!data.authorizationUrl) {
         setError("Facebook OAuth authorization URL was not returned.");
         return;
@@ -219,7 +314,39 @@ export default function AuthPage() {
           </Button>
         </div>
 
-        <form className="mt-4 space-y-3" onSubmit={onSubmit}>
+        {needsProfileCompletion ? (
+          <form className="mt-4 space-y-3" onSubmit={onCompleteProfileSubmit}>
+            <p className="text-sm" style={{ color: "var(--app-muted)" }}>
+              Complete your profile to continue.
+            </p>
+            <div>
+              <label htmlFor="social-role" className="mb-1 block text-sm" style={{ color: "var(--app-text)" }}>
+                I want to use this account as
+              </label>
+              <select
+                id="social-role"
+                value={completionRole}
+                onChange={(e) => setCompletionRole(e.target.value as Role)}
+                className="h-9 w-full rounded-md border px-3 text-sm outline-none"
+                style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
+              >
+                <option value="buyer">Buyer</option>
+                <option value="seller">Seller</option>
+              </select>
+            </div>
+
+            {error ? (
+              <p className="rounded-md border px-3 py-2 text-xs" style={{ borderColor: "var(--color-danger)", background: "var(--color-danger-muted)", color: "var(--color-danger)" }}>
+                {error}
+              </p>
+            ) : null}
+
+            <Button type="submit" disabled={completingProfile} className="w-full">
+              {completingProfile ? "Saving..." : "Continue"}
+            </Button>
+          </form>
+        ) : (
+          <form className="mt-4 space-y-3" onSubmit={onSubmit}>
           {mode === "register" ? (
             <div>
               <label htmlFor="name" className="mb-1 block text-sm" style={{ color: "var(--app-text)" }}>
@@ -270,50 +397,62 @@ export default function AuthPage() {
           <Button type="submit" disabled={loading} className="w-full">
             {loading ? "Please wait..." : mode === "login" ? "Sign In" : "Create Account"}
           </Button>
-        </form>
+          </form>
+        )}
 
         <div className="mt-4 rounded-md border p-3" style={{ borderColor: "var(--app-border)", background: "var(--app-subtle)" }}>
-          <p className="mb-2 text-xs font-medium" style={{ color: "var(--app-text)" }}>
-            Social Login
-          </p>
           {socialMessage ? (
             <p className="mb-2 text-xs" style={{ color: "var(--color-success)" }}>
               {socialMessage}
             </p>
           ) : null}
-          {!getAccessToken() ? (
-            <p className="mb-2 text-[11px]" style={{ color: "var(--app-muted)" }}>
-              Google will sign you in directly.
-            </p>
-          ) : (
-            <p className="mb-2 text-[11px]" style={{ color: "var(--app-muted)" }}>
-              Google will link to your signed-in account.
-            </p>
-          )}
           <div className="grid grid-cols-2 gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={!enabledProviders.includes("google") || socialLoading === "google"}
+              disabled={needsProfileCompletion || !enabledProviders.includes("google") || socialLoading === "google"}
               onClick={onGoogleClick}
             >
-              {socialLoading === "google" ? "Connecting..." : "Google"}
+              {socialLoading === "google" ? (
+                "Connecting..."
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <GoogleIcon />
+                  Google
+                </span>
+              )}
             </Button>
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={!enabledProviders.includes("facebook") || socialLoading === "facebook"}
+              disabled={needsProfileCompletion || !enabledProviders.includes("facebook") || socialLoading === "facebook"}
               onClick={onFacebookClick}
             >
-              {socialLoading === "facebook" ? "Connecting..." : "Facebook"}
+              {socialLoading === "facebook" ? (
+                "Connecting..."
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <FacebookIcon />
+                  Facebook
+                </span>
+              )}
             </Button>
           </div>
-          <p className="mt-2 text-[11px]" style={{ color: "var(--app-muted)" }}>
-            Google and Facebook are enabled.
-          </p>
         </div>
+
+        <p className="mt-4 text-center text-[11px]" style={{ color: "var(--app-muted)" }}>
+          By creating an account, you agree to the{" "}
+          <a href="/terms" className="underline underline-offset-2">
+            Terms of Service
+          </a>{" "}
+          and{" "}
+          <a href="/privacy" className="underline underline-offset-2">
+            Privacy Policy
+          </a>
+          .
+        </p>
       </div>
     </section>
   );

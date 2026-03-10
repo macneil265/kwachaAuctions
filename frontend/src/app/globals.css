@@ -211,6 +211,15 @@
   animation: accordion-up 0.2s ease-out;
 }
 
+@keyframes toast-progress-bar {
+  from {
+    background-size: 100% 3px;
+  }
+  to {
+    background-size: 0% 3px;
+  }
+}
+
 * {
   box-sizing: border-box;
 }
@@ -260,9 +269,63 @@ body {
     radial-gradient(780px 320px at 82% 18%, rgba(234, 179, 8, 0.1), transparent 58%);
 }
 
+[data-sonner-toaster] {
+  --normal-bg: var(--bg-elevated);
+  --normal-border: var(--border-strong);
+  --normal-text: var(--text-primary);
+}
+
+[data-sonner-toaster] [data-description] {
+  color: var(--text-secondary);
+}
+
+[data-sonner-toaster] .sonner-premium-toast {
+  position: relative;
+  overflow: hidden;
+  background-image: linear-gradient(to right, var(--toast-progress-color, var(--color-brand-primary)), var(--toast-progress-color, var(--color-brand-primary)));
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: 100% 3px;
+  animation: toast-progress-bar 5s linear forwards;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-mounted="false"],
+[data-sonner-toaster] [data-sonner-toast][data-removed="true"] {
+  animation: none;
+}
+
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/* Thin, low-visibility scrollbars that become visible on hover. */
+* {
+  scrollbar-width: none;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--app-muted) 42%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--app-muted) 42%, transparent);
 }
 
 @theme inline {

@@ -3,6 +3,22 @@ import { prisma } from "../../core/config/prisma";
 import { verifyAccessToken } from "../../core/utils/auth";
 
 type UserRole = "buyer" | "seller" | "admin";
+const ACCESS_COOKIE_NAME = "kwacha_access_token";
+
+function parseCookie(req: Request, name: string): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+
+  for (const part of cookieHeader.split(";")) {
+    const [key, ...valueParts] = part.trim().split("=");
+    if (key === name) {
+      const value = valueParts.join("=");
+      return value ? decodeURIComponent(value) : null;
+    }
+  }
+
+  return null;
+}
 
 function isUserBanned(user: unknown): boolean {
   const candidate = (user ?? {}) as Record<string, unknown>;
@@ -19,12 +35,15 @@ function extractUserRoles(user: unknown): string[] {
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith("Bearer ")) {
+    const headerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
+    const cookieToken = parseCookie(req, ACCESS_COOKIE_NAME);
+    const token = headerToken ?? cookieToken;
+
+    if (!token) {
       res.status(401).json({ status: "error", message: "Missing or invalid Authorization header" });
       return;
     }
 
-    const token = authHeader.slice(7);
     const payload = verifyAccessToken(token);
 
     const user = await prisma.user.findUnique({ where: { id: payload.sub } });

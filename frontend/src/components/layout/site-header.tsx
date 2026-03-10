@@ -8,7 +8,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { IconButton, IconLink } from "@/components/ui/icon-button";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
-import { clearAuthSession, getAccessToken, getRefreshToken, getStoredUser } from "@/lib/auth-storage";
+import { clearAuthSession, getStoredUser, hasStoredSession } from "@/lib/auth-storage";
 import { logoutUser } from "@/lib/api";
 
 function HoverDropdown({ label, links }: { label: string; links: Array<{ href: string; label: string }> }) {
@@ -55,9 +55,8 @@ export function SiteHeader() {
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
-    const token = getAccessToken();
     const user = getStoredUser();
-    setAuthenticated(Boolean(token));
+    setAuthenticated(hasStoredSession());
     setUserName(user?.name || user?.email || "");
     const roles = user?.roles ?? [];
     setIsSellerOrAdmin(roles.includes("seller") || roles.includes("admin"));
@@ -66,8 +65,7 @@ export function SiteHeader() {
   async function onLogout() {
     try {
       setLoadingLogout(true);
-      const refreshToken = getRefreshToken();
-      if (refreshToken) await logoutUser({ refreshToken });
+      await logoutUser();
     } catch {
       // Local clear still succeeds.
     } finally {

@@ -34,8 +34,11 @@ function getStatusStyles(status: Auction["status"]) {
 
 export function AuctionCard({ auction }: AuctionCardProps) {
   const coverImage = resolveAuctionImage(auction.images);
-  const statusStyles = getStatusStyles(auction.status);
-  const primaryAmount = auction.status === "ended" ? (auction.finalPrice ?? auction.currentPrice) : auction.currentPrice;
+  const now = Date.now();
+  const endedByTime = auction.endTime ? new Date(auction.endTime).getTime() <= now : false;
+  const effectiveStatus = auction.status === "active" && endedByTime ? "ended" : auction.status ?? "active";
+  const statusStyles = getStatusStyles(effectiveStatus);
+  const primaryAmount = effectiveStatus === "ended" ? (auction.finalPrice ?? auction.currentPrice) : auction.currentPrice;
 
   return (
     <article className="rounded-lg border p-5" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>

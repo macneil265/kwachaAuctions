@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { Request, Response } from "express";
 import { z } from "zod";
+import { env } from "../../core/config/env";
 import { logger } from "../../core/config/logger";
 import { prisma } from "../../core/config/prisma";
 import { claimBidDeduplication, consumeBidRateLimit, isRedisConfigured } from "../../core/config/redis";
@@ -24,11 +26,33 @@ const AUCTION_STATUSES = [
 type AuctionCategory = (typeof AUCTION_CATEGORIES)[number];
 type AuctionStatus = (typeof AUCTION_STATUSES)[number];
 
+function getAllowedImageHosts(): Set<string> {
+  const hosts = new Set<string>();
+  if (env.CLOUDINARY_CLOUD_NAME) {
+    hosts.add("res.cloudinary.com");
+  }
+  return hosts;
+}
+
+function hasAllowedImageHost(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return getAllowedImageHosts().has(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function buildBidderAlias(auctionId: string, bidderId: string): string {
+  const digest = createHash("sha256").update(`${auctionId}:${bidderId}`).digest("hex").slice(0, 6).toUpperCase();
+  return `Bidder-${digest}`;
+}
+
 const createAuctionSchema = z.object({
   title: z.string().min(3).max(160),
   description: z.string().min(10).max(10000),
   category: z.enum(AUCTION_CATEGORIES),
-  images: z.array(z.string().url()).max(15).optional().default([]),
+  images: z.array(z.string().url().refine(hasAllowedImageHost, "Image host is not allowed")).max(15).optional().default([]),
   startingPrice: z.number().int().positive(),
   reservePrice: z.number().int().positive().optional(),
   buyItNowPrice: z.number().int().positive().optional(),
@@ -81,7 +105,7 @@ function toAuctionResponse(auction: {
   end_time: Date;
   createdAt: Date | null;
   updatedAt: Date | null;
-  seller?: { id: string; email: string };
+  seller?: { id: string; name: string | null };
   _count?: { bids?: number };
 }) {
   const bidCount = auction._count?.bids ?? 0;
@@ -123,7 +147,7 @@ function toBidResponse(bid: {
   return {
     id: bid.id,
     auctionId: bid.auctionId,
-    bidderId: bid.bidderId,
+    bidderAlias: buildBidderAlias(bid.auctionId, bid.bidderId),
     amount: bid.amount,
     isProxyBid: Boolean(bid.isProxyBid),
     maxProxyAmount: bid.maxProxyAmount,
@@ -175,7 +199,7 @@ export async function createAuction(req: Request, res: Response): Promise<void> 
       } as any,
       include: {
         seller: {
-          select: { id: true, email: true },
+          select: { id: true, name: true },
         },
         _count: {
           select: { bids: true },
@@ -220,7 +244,7 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
         take: limit,
         include: {
           seller: {
-            select: { id: true, email: true },
+            select: { id: true, name: true },
           },
           _count: {
             select: { bids: true },
@@ -260,7 +284,7 @@ export async function getAuctionById(req: Request, res: Response): Promise<void>
       where: { id: parsed.data.id },
       include: {
         seller: {
-          select: { id: true, email: true },
+          select: { id: true, name: true },
         },
         _count: {
           select: { bids: true },
@@ -387,7 +411,7 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const result = await prisma.$transaction(async (tx) => {
-        const auction = await tx.auction.findUnique({ where: { id: auctionId }, include: { seller: { select: { id: true, email: true } } } });
+        const auction = await tx.auction.findUnique({ where: { id: auctionId }, include: { seller: { select: { id: true, name: true } } } });
 
         if (!auction) {
           return { kind: "not_found" as const };
@@ -508,7 +532,7 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
         const updatedAuction = await tx.auction.findUnique({
           where: { id: auction.id },
           include: {
-            seller: { select: { id: true, email: true } },
+            seller: { select: { id: true, name: true } },
           },
         });
 
@@ -552,7 +576,7 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
       if (result.kind === "already_highest") {
         res.status(409).json({
           status: "error",
-          message: "You are already the highest bidder. Increase maxAmount to update your proxy ceiling.",
+          message: "You already have the leading bid on this auction. Raise your maximum bid if you want automatic proxy bidding to continue to a higher limit.",
         });
         return;
       }

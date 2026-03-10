@@ -7,6 +7,7 @@ import { IconButton } from "@/components/ui/icon-button";
 type Theme = "light" | "dark";
 
 const THEME_STORAGE_KEY = "kwacha-theme";
+const THEME_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
 function applyTheme(theme: Theme) {
   const root = document.documentElement;
@@ -18,6 +19,11 @@ function applyTheme(theme: Theme) {
     root.classList.remove("dark");
     root.style.colorScheme = "light";
   }
+}
+
+function persistTheme(theme: Theme) {
+  localStorage.setItem(THEME_STORAGE_KEY, theme);
+  document.cookie = `${THEME_STORAGE_KEY}=${theme}; Path=/; Max-Age=${THEME_COOKIE_MAX_AGE}; SameSite=Lax`;
 }
 
 export function ThemeToggle() {
@@ -32,7 +38,7 @@ export function ThemeToggle() {
 
   function onChange(next: Theme) {
     setTheme(next);
-    localStorage.setItem(THEME_STORAGE_KEY, next);
+    persistTheme(next);
     applyTheme(next);
   }
 

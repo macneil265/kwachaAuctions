@@ -3,13 +3,14 @@
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { Activity, Clock3, Loader2, Wifi, WifiOff } from "lucide-react";
 import { io, Socket } from "socket.io-client";
+import { toast } from "sonner";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { BidTable } from "@/components/auctions/bid-table";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ApiRequestError, placeBid } from "@/lib/api";
-import { getAccessToken } from "@/lib/auth-storage";
+import { ApiRequestError, ensureCsrfCookie, getCsrfCookieToken, placeBid, type PlaceBidPlacedResponse } from "@/lib/api";
+import { hasStoredSession } from "@/lib/auth-storage";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Auction, Bid } from "@/types/auction";
@@ -49,14 +50,31 @@ function parseBidInput(value: string): number | null {
   return Math.floor(amount);
 }
 
+function getEstimatedValue(auction: Auction): number {
+  const candidates = [auction.buyItNowPrice, auction.reservePrice, auction.startingPrice * 1.5].filter(
+    (value): value is number => typeof value === "number" && value > 0,
+  );
+  return candidates.length ? Math.max(...candidates) : auction.currentPrice || auction.startingPrice;
+}
+
+function ringColor(percentage: number): string {
+  if (percentage < 0.5) return "var(--color-brand-primary)";
+  if (percentage < 0.8) return "var(--color-warning)";
+  return "var(--color-danger)";
+}
+
 function mergeIncomingBids(current: Bid[], entries: Bid[]): Bid[] {
-  const next = [...entries, ...current];
+  const next = [...entries, ...current].filter((entry): entry is Bid => Boolean(entry?.id));
   const seen = new Set<string>();
   return next.filter((entry) => {
     if (seen.has(entry.id)) return false;
     seen.add(entry.id);
     return true;
   });
+}
+
+function isPlacedBidResponse(payload: Awaited<ReturnType<typeof placeBid>>): payload is PlaceBidPlacedResponse {
+  return "bid" in payload && Boolean(payload.bid?.id);
 }
 
 function getStatusStyles(status: Auction["status"]) {
@@ -90,19 +108,26 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
   const [remainingSeconds, setRemainingSeconds] = useState<number>(getRemainingSeconds(initialAuction.endTime, initialNowMs));
   const [bidInput, setBidInput] = useState<string>(String(getMinimumAllowedBid(initialAuction)));
   const [formError, setFormError] = useState<string>("");
-  const [formSuccess, setFormSuccess] = useState<string>("");
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [pendingAmount, setPendingAmount] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [selectedImage, setSelectedImage] = useState<string>("/image.jpg");
   const [imageDialogOpen, setImageDialogOpen] = useState<boolean>(false);
+  const [hasSession, setHasSession] = useState<boolean>(false);
   const [animatedParent] = useAutoAnimate();
+  const [recentCount, setRecentCount] = useState<number>(20);
 
   const minimumAllowedBid = useMemo(() => getMinimumAllowedBid(auction), [auction]);
-  const hasToken = useMemo(() => Boolean(getAccessToken()), []);
+  const estimatedValue = useMemo(() => getEstimatedValue(auction), [auction]);
+  const bidProgress = useMemo(() => auction.currentPrice / Math.max(estimatedValue || 1, 1), [auction.currentPrice, estimatedValue]);
   const isAuctionClosed = auction.status !== "active" || remainingSeconds === 0;
   const galleryImages = useMemo(() => (auction.images?.length ? auction.images : ["/image.jpg"]), [auction.images]);
   const statusStyles = useMemo(() => getStatusStyles(auction.status), [auction.status]);
+  const participantCount = useMemo(() => new Set(bids.map((bid) => bid.bidderAlias)).size, [bids]);
+
+  useEffect(() => {
+    setHasSession(hasStoredSession());
+  }, []);
 
   useEffect(() => {
     setSelectedImage(galleryImages[0]);
@@ -121,149 +146,191 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
   }, []);
 
   useEffect(() => {
-    const token = getAccessToken();
-    if (!token) {
+    if (!hasSession) {
       setConnectionState("disconnected");
       setConnectionMessage("Realtime unavailable. Sign in to enable live updates.");
       return;
     }
 
-    const socket: Socket = io(SOCKET_URL, {
-      transports: ["websocket"],
-      auth: { token },
-    });
+    let socket: Socket | null = null;
+    let cancelled = false;
 
-    socket.on("connect", () => {
-      setConnectionState("connected");
-      setConnectionMessage("Live updates connected");
-      socket.emit("auction:join", { auctionId });
-    });
+    async function connectSocket() {
+      const csrfToken = (await ensureCsrfCookie()) ?? getCsrfCookieToken();
+      if (!csrfToken || cancelled) {
+        setConnectionState("disconnected");
+        setConnectionMessage("Realtime unavailable.");
+        return;
+      }
 
-    socket.on("auction:joined", () => {
-      setConnectionState("connected");
-      setConnectionMessage("Subscribed to auction room");
-    });
+      socket = io(SOCKET_URL, {
+        transports: ["websocket"],
+        withCredentials: true,
+        auth: {
+          token: csrfToken,
+        },
+      });
 
-    socket.on("bid:placed", (payload: { bid: Bid; auction: Auction; autoBid?: Bid }) => {
-      setAuction(payload.auction);
-      setBids((prev) => mergeIncomingBids(prev, [payload.bid, ...(payload.autoBid ? [payload.autoBid] : [])]));
-    });
+      socket.on("connect", () => {
+        setConnectionState("connected");
+        setConnectionMessage("Live updates connected");
+        socket?.emit("auction:join", { auctionId });
+      });
 
-    socket.on("disconnect", () => {
-      setConnectionState("disconnected");
-      setConnectionMessage("Realtime disconnected");
-    });
+      socket.on("auction:joined", () => {
+        setConnectionState("connected");
+        setConnectionMessage("Subscribed to auction room");
+      });
 
-    socket.on("socket:error", (payload: { message?: string }) => {
-      setConnectionState("error");
-      setConnectionMessage(payload.message ?? "Socket error");
-    });
+      socket.on("bid:placed", (payload: { bid: Bid; auction: Auction; autoBid?: Bid }) => {
+        setAuction(payload.auction);
+        setBids((prev) => mergeIncomingBids(prev, [payload.bid, ...(payload.autoBid ? [payload.autoBid] : [])]));
+      });
 
-    socket.on("connect_error", (error: Error) => {
-      setConnectionState("error");
-      setConnectionMessage(error.message);
-    });
+      socket.on("disconnect", () => {
+        setConnectionState("disconnected");
+        setConnectionMessage("Realtime disconnected");
+      });
+
+      socket.on("socket:error", (payload: { message?: string }) => {
+        setConnectionState("error");
+        setConnectionMessage(payload.message ?? "Socket error");
+      });
+
+      socket.on("connect_error", () => {
+        setConnectionState("error");
+        setConnectionMessage("Reconnecting…");
+      });
+    }
+
+    connectSocket();
 
     return () => {
-      socket.emit("auction:leave", { auctionId });
-      socket.disconnect();
+      cancelled = true;
+      socket?.emit("auction:leave", { auctionId });
+      socket?.disconnect();
     };
-  }, [auctionId]);
+  }, [auctionId, hasSession]);
 
   const connectionUi = useMemo(() => {
     if (connectionState === "connected") {
       return { icon: <Wifi size={14} />, label: connectionMessage, color: "var(--color-success)" };
     }
-    if (connectionState === "error") {
-      return { icon: <WifiOff size={14} />, label: connectionMessage, color: "var(--color-danger)" };
-    }
-    return { icon: <WifiOff size={14} />, label: connectionMessage, color: "var(--app-muted)" };
+    return { icon: <WifiOff size={14} />, label: "", color: "var(--app-muted)" };
   }, [connectionMessage, connectionState]);
 
-  function startSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setFormError("");
-    setFormSuccess("");
+function startSubmit(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
+  openBidFromInput();
+}
 
-    const amount = parseBidInput(bidInput);
-    if (amount === null || amount <= 0) {
-      setFormError("Enter a valid bid amount.");
-      return;
-    }
+function openBidFromInput() {
+  setFormError("");
 
-    if (!hasToken) {
-      setFormError("Please sign in to place a bid.");
-      return;
-    }
-
-    if (amount < minimumAllowedBid) {
-      setFormError(`Bid amount is too low. Minimum allowed is ${formatCurrency(minimumAllowedBid)}.`);
-      return;
-    }
-
-    if (isAuctionClosed) {
-      setFormError("This auction is not accepting bids.");
-      return;
-    }
-
-    setPendingAmount(amount);
-    setConfirmOpen(true);
+  const amount = parseBidInput(bidInput);
+  if (amount === null || amount <= 0) {
+    setFormError("Enter a valid bid amount.");
+    return;
   }
 
-  async function confirmPlaceBid() {
-    if (!pendingAmount) return;
+  if (!hasSession) {
+    setFormError("Please sign in to place a bid.");
+    return;
+  }
 
-    const token = getAccessToken();
-    if (!token) {
-      setFormError("Please sign in to place a bid.");
-      setConfirmOpen(false);
-      return;
-    }
+  if (amount < minimumAllowedBid) {
+    setFormError(`Bid amount is too low. Minimum allowed is ${formatCurrency(minimumAllowedBid)}.`);
+    return;
+  }
 
-    setIsSubmitting(true);
-    setFormError("");
-    setFormSuccess("");
+  if (isAuctionClosed) {
+    setFormError("This auction is not accepting bids.");
+    return;
+  }
 
-    try {
-      const payload = await placeBid({
-        auctionId,
-        amount: pendingAmount,
-        accessToken: token,
-      });
+  setPendingAmount(amount);
+  setConfirmOpen(true);
+}
 
-      setAuction(payload.auction);
+async function confirmPlaceBid() {
+  if (!pendingAmount) return;
+  await placeBidAmount(pendingAmount, false);
+}
+
+async function quickBid() {
+  const amount = minimumAllowedBid;
+  await placeBidAmount(amount, true);
+}
+
+async function placeBidAmount(amount: number, skipDialog: boolean) {
+  if (!hasStoredSession()) {
+    setFormError("Please sign in to place a bid.");
+    setConfirmOpen(false);
+    return;
+  }
+
+  if (isAuctionClosed) {
+    toast.info("This auction is closed.");
+    return;
+  }
+
+  setIsSubmitting(true);
+  setFormError("");
+
+  try {
+    const payload = await placeBid({
+      auctionId,
+      amount,
+      accessToken: "",
+    });
+
+    setAuction(payload.auction);
+
+    if (isPlacedBidResponse(payload)) {
       setBids((prev) => mergeIncomingBids(prev, [payload.bid, ...(payload.autoBid ? [payload.autoBid] : [])]));
       const nextMinimum = getMinimumAllowedBid(payload.auction);
       setBidInput(String(nextMinimum));
       if (payload.antiSniping?.extendedBySeconds) {
-        setFormSuccess(`Bid placed. Auction extended by ${payload.antiSniping.extendedBySeconds} seconds.`);
+        toast.success(`Bid placed. Auction extended by ${payload.antiSniping.extendedBySeconds} seconds.`);
       } else {
-        setFormSuccess("Bid placed successfully.");
+        toast.success("Bid placed successfully.");
       }
-      setConfirmOpen(false);
-    } catch (error) {
-      if (error instanceof ApiRequestError) {
-        const maybeData = error.data as { minimumAllowedBid?: number } | undefined;
-        if (typeof maybeData?.minimumAllowedBid === "number") {
-          setBidInput(String(maybeData.minimumAllowedBid));
-          setFormError(`${error.message}. Minimum allowed is ${formatCurrency(maybeData.minimumAllowedBid)}.`);
-        } else {
-          setFormError(error.message);
-        }
-      } else {
-        setFormError("Unable to place bid. Please try again.");
-      }
-      setConfirmOpen(false);
-    } finally {
-      setPendingAmount(null);
-      setIsSubmitting(false);
+    } else {
+      const nextMinimum = getMinimumAllowedBid(payload.auction);
+      setBidInput(String(Math.max(nextMinimum, payload.maxProxyAmount + (payload.auction.minBidIncrement ?? 0))));
+      toast.success("Proxy maximum updated.");
     }
+    if (!skipDialog) setConfirmOpen(false);
+  } catch (error) {
+    if (error instanceof ApiRequestError) {
+      const maybeData = error.data as { minimumAllowedBid?: number } | undefined;
+      if (typeof maybeData?.minimumAllowedBid === "number") {
+        setBidInput(String(maybeData.minimumAllowedBid));
+        const message = `${error.message}. Minimum allowed is ${formatCurrency(maybeData.minimumAllowedBid)}.`;
+        setFormError(message);
+        toast.error(message);
+      } else if (error.statusCode === 409) {
+        setFormError("");
+        toast.info(error.message);
+      } else {
+        setFormError("");
+        toast.error(error.message);
+      }
+    } else {
+      setFormError("");
+      toast.error("Unable to place bid. Please try again.");
+    }
+    if (!skipDialog) setConfirmOpen(false);
+  } finally {
+    setPendingAmount(null);
+    setIsSubmitting(false);
   }
+}
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <article className="rounded-lg border p-6 lg:col-span-2" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.6fr_1fr]">
+        <article className="rounded-2xl bg-[var(--app-surface)] p-6 shadow-sm">
           <div className="mb-4 flex gap-3">
             <div className="hidden w-20 shrink-0 space-y-2 sm:block">
               {galleryImages.map((image, idx) => (
@@ -375,15 +442,86 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
                 {formatDate(auction.endTime)}
               </dd>
             </div>
+            <div>
+              <dt style={{ color: "var(--app-muted)" }}>Participants</dt>
+              <dd className="font-semibold" style={{ color: "var(--app-text)" }}>
+                {participantCount}
+              </dd>
+            </div>
           </dl>
         </article>
 
-        <aside className="rounded-lg border p-6" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
+        <aside className="rounded-2xl bg-[var(--app-surface)] p-6 shadow-sm">
           <h2 className="text-base font-semibold" style={{ color: "var(--app-text)" }}>
             Live Auction Status
           </h2>
 
-          <div className="mt-4 space-y-3 rounded-lg border p-4" style={{ borderColor: "var(--app-border)", background: "var(--color-surface-muted)" }}>
+          <div className="mt-4 space-y-3 rounded-2xl bg-[var(--app-surface)] p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                className="relative h-40 w-40 rounded-full bg-transparent transition-all hover:shadow-md disabled:opacity-60"
+                onClick={quickBid}
+                disabled={isSubmitting || isAuctionClosed || !hasSession}
+                aria-label="Quick bid"
+              >
+                <svg width="160" height="160" viewBox="0 0 160 160" className="absolute inset-0">
+                  <circle cx="80" cy="80" r="64" fill="none" stroke="var(--app-border)" strokeWidth="10" />
+                  <circle
+                    cx="80"
+                    cy="80"
+                    r="64"
+                    fill="none"
+                    stroke={ringColor(Math.min(bidProgress, 1))}
+                    strokeWidth="10"
+                    strokeLinecap="round"
+                    strokeDasharray={`${Math.max(Math.min(bidProgress, 1), 0.02) * 2 * Math.PI * 64} ${2 * Math.PI * 64}`}
+                    strokeDashoffset={2 * Math.PI * 64 * 0.25}
+                    transform="rotate(-90 80 80)"
+                    style={{ transition: "stroke-dasharray 0.4s ease, stroke 0.4s ease" }}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+                  <span className="text-[11px] uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>
+                    Current Bid
+                  </span>
+                  <span className="text-xl font-bold leading-tight" style={{ color: "var(--app-text)" }}>
+                    {formatCurrency(auction.currentPrice)}
+                  </span>
+                  {bidProgress > 1 ? (
+                    <span className="mt-1 text-[10px] font-semibold" style={{ color: "var(--color-danger)" }}>
+                      Over estimated
+                    </span>
+                  ) : null}
+                </div>
+              </button>
+              <div className="flex flex-col gap-2 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: "var(--app-muted)" }}>Participants</span>
+                  <span className="font-semibold" style={{ color: "var(--app-text)" }}>
+                    {participantCount}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: "var(--app-muted)" }}>Next minimum</span>
+                  <span className="font-semibold" style={{ color: "var(--app-text)" }}>
+                    {formatCurrency(minimumAllowedBid)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: "var(--app-muted)" }}>Est. value</span>
+                  <span className="font-semibold" style={{ color: "var(--app-text)" }}>
+                    {formatCurrency(estimatedValue)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span style={{ color: "var(--app-muted)" }}>Progress</span>
+                  <span className="font-semibold" style={{ color: ringColor(Math.min(bidProgress, 1)) }}>
+                    {Math.round(Math.min(bidProgress, 1) * 100)}%
+                  </span>
+                </div>
+              </div>
+            </div>
             <div className="flex items-center gap-2 text-sm" style={{ color: "var(--app-text)" }}>
               <Clock3 size={14} />
               <span>{formatCountdown(remainingSeconds)}</span>
@@ -394,6 +532,10 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
             </div>
             <div className="flex items-center gap-2 text-sm" style={{ color: "var(--app-muted)" }}>
               <Activity size={14} />
+              <span>{participantCount} bidders participating</span>
+            </div>
+            <div className="flex items-center gap-2 text-sm" style={{ color: "var(--app-muted)" }}>
+              <Loader2 size={14} className="animate-spin" />
               <span>{bids.length} bid events loaded</span>
             </div>
             {galleryImages.length > 0 ? (
@@ -447,7 +589,7 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
             <p className="text-xs" style={{ color: "var(--app-muted)" }}>
               Minimum allowed: {formatCurrency(minimumAllowedBid)}
             </p>
-            {!hasToken ? (
+            {!hasSession ? (
               <p className="rounded-md border px-3 py-2 text-xs" style={{ borderColor: "var(--color-warning)", color: "var(--color-warning)", background: "var(--color-warning-muted)" }}>
                 Sign in to enable real-time updates and place bids.
               </p>
@@ -455,11 +597,6 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
             {formError ? (
               <p className="rounded-md border px-3 py-2 text-xs" style={{ borderColor: "var(--color-danger)", color: "var(--color-danger)", background: "var(--color-danger-muted)" }}>
                 {formError}
-              </p>
-            ) : null}
-            {formSuccess ? (
-              <p className="rounded-md border px-3 py-2 text-xs" style={{ borderColor: "var(--color-success)", color: "var(--color-success)", background: "var(--color-success-muted)" }}>
-                {formSuccess}
               </p>
             ) : null}
             <Button type="submit" size="lg" disabled={isSubmitting || isAuctionClosed} className="w-full">
@@ -477,10 +614,26 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
       </div>
 
       <section className="mt-8" ref={animatedParent}>
-        <h2 className="mb-3 text-lg font-semibold" style={{ color: "var(--app-text)" }}>
-          Recent Bids
-        </h2>
-        <BidTable bids={bids.slice(0, 30)} />
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-semibold" style={{ color: "var(--app-text)" }}>
+            Recent Bids
+          </h2>
+          <label className="text-xs" style={{ color: "var(--app-muted)" }}>
+            Show&nbsp;
+            <select
+              value={recentCount}
+              onChange={(e) => setRecentCount(Number(e.target.value))}
+              className="rounded-md border px-2 py-1 text-xs"
+              style={{ borderColor: "var(--app-border)", background: "var(--app-surface)", color: "var(--app-text)" }}
+            >
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+              <option value={30}>30</option>
+              <option value={50}>50</option>
+            </select>
+          </label>
+        </div>
+        <BidTable bids={bids.slice(0, recentCount)} />
       </section>
 
       <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>

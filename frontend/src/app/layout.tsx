@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { Arimo, DM_Sans, Montserrat } from "next/font/google";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
+import { AppToaster } from "@/components/ui/app-toaster";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 
@@ -14,34 +16,24 @@ export const metadata: Metadata = {
   description: "Malawi-focused online auction marketplace",
 };
 
-const themeInitScript = `
-(function () {
-  try {
-    var key = 'kwacha-theme';
-    var stored = localStorage.getItem(key);
-    var resolved = stored === 'dark' ? 'dark' : 'light';
-    var root = document.documentElement;
-    if (resolved === 'dark') {
-      root.classList.add('dark');
-      root.style.colorScheme = 'dark';
-    } else {
-      root.classList.remove('dark');
-      root.style.colorScheme = 'light';
-    }
-  } catch (e) {}
-})();
-`;
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const themeCookieStore = await cookies();
+  const theme = themeCookieStore.get("kwacha-theme")?.value === "dark" ? "dark" : "light";
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" suppressHydrationWarning className={cn("font-sans", dmSans.variable, montserrat.variable, arimo.variable)}>
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={cn("font-sans", dmSans.variable, montserrat.variable, arimo.variable, theme === "dark" ? "dark" : undefined)}
+      style={{ colorScheme: theme }}
+    >
       <body suppressHydrationWarning className="antialiased">
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <div className="min-h-screen">
           <SiteHeader />
           <main>{children}</main>
           <SiteFooter />
         </div>
+        <AppToaster />
       </body>
     </html>
   );

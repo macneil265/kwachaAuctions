@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, createAuction, type CreateAuctionInput, getAuctions, uploadListingImages } from "@/lib/api";
-import { getAccessToken, getStoredUser } from "@/lib/auth-storage";
+import { getStoredUser, hasStoredSession } from "@/lib/auth-storage";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { Auction } from "@/types/auction";
 
@@ -110,8 +110,7 @@ export default function SellerDashboardPage() {
   }, [listings]);
 
   async function onFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
-    const accessToken = getAccessToken();
-    if (!accessToken) {
+    if (!hasStoredSession()) {
       setCreateError("Sign in first to upload listing images.");
       return;
     }
@@ -122,7 +121,7 @@ export default function SellerDashboardPage() {
     setCreateError("");
     setUploading(true);
     try {
-      const urls = await uploadListingImages({ files: selected, accessToken });
+      const urls = await uploadListingImages({ files: selected, accessToken: "" });
       setImages((prev) => [...prev, ...urls]);
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -145,8 +144,7 @@ export default function SellerDashboardPage() {
     setCreateError("");
     setCreateSuccess("");
 
-    const accessToken = getAccessToken();
-    if (!accessToken) {
+    if (!hasStoredSession()) {
       setCreateError("Sign in first to create a listing.");
       return;
     }
@@ -187,7 +185,7 @@ export default function SellerDashboardPage() {
 
     setCreateLoading(true);
     try {
-      const auction = await createAuction({ input, accessToken });
+      const auction = await createAuction({ input, accessToken: "" });
       setCreateSuccess(`Listing created and pending review. Auction ID: ${auction.id}`);
       setTitle("");
       setDescription("");

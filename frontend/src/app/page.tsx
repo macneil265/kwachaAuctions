@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AuctionCard } from "@/components/auctions/auction-card";
+import { LiveAuctionGrid } from "@/components/auctions/live-auction-grid";
 import { HomeHeroCarousel } from "@/components/home/home-hero-carousel";
 import { getAuctions } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
@@ -45,10 +46,8 @@ export default async function HomePage() {
             No active auctions yet.
           </p>
         ) : (
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {featured.map((auction, index) => (
-              <AuctionCard key={auction.id} auction={auction} index={index} />
-            ))}
+          <div className="mt-4">
+            <LiveAuctionGrid items={featured} />
           </div>
         )}
 

@@ -14,7 +14,7 @@ export type AuctionStatus =
 
 export interface SellerSummary {
   id: string;
-  email: string;
+  name: string | null;
 }
 
 export interface Auction {
@@ -43,7 +43,7 @@ export interface Auction {
 export interface Bid {
   id: string;
   auctionId: string;
-  bidderId: string;
+  bidderAlias: string;
   amount: number;
   isProxyBid: boolean;
   maxProxyAmount: number | null;

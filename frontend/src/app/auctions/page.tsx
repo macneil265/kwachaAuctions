@@ -1,5 +1,5 @@
-import { AuctionCard } from "@/components/auctions/auction-card";
 import { AuctionFiltersBar } from "@/components/auctions/auction-filters-bar";
+import { LiveAuctionGrid } from "@/components/auctions/live-auction-grid";
 import { getAuctions } from "@/lib/api";
 import type { Auction } from "@/types/auction";
 
@@ -78,11 +78,7 @@ export default async function AuctionsPage({ searchParams }: AuctionsPageProps) 
           No auctions match your current filters.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {displayItems.map((auction, index) => (
-            <AuctionCard key={auction.id} auction={auction} index={index} />
-          ))}
-        </div>
+        <LiveAuctionGrid items={displayItems} />
       )}
     </section>
   );

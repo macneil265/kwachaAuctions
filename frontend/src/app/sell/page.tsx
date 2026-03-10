@@ -5,7 +5,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, createAuction, type CreateAuctionInput, uploadListingImages } from "@/lib/api";
-import { getAccessToken, getStoredUser } from "@/lib/auth-storage";
+import { getStoredUser, hasStoredSession } from "@/lib/auth-storage";
 
 const CATEGORY_OPTIONS: Array<{ value: CreateAuctionInput["category"]; label: string }> = [
   { value: "general", label: "General" },
@@ -50,8 +50,7 @@ export default function SellPage() {
   const isSellerOrAdmin = roles.includes("seller") || roles.includes("admin");
 
   async function onFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
-    const accessToken = getAccessToken();
-    if (!accessToken) {
+    if (!hasStoredSession()) {
       setError("Sign in first to upload listing images.");
       return;
     }
@@ -62,7 +61,7 @@ export default function SellPage() {
     setError("");
     setUploading(true);
     try {
-      const urls = await uploadListingImages({ files: selected, accessToken });
+      const urls = await uploadListingImages({ files: selected, accessToken: "" });
       setImages((prev) => [...prev, ...urls]);
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -85,8 +84,7 @@ export default function SellPage() {
     setError("");
     setSuccess("");
 
-    const accessToken = getAccessToken();
-    if (!accessToken) {
+    if (!hasStoredSession()) {
       setError("Sign in first to create a listing.");
       return;
     }
@@ -127,7 +125,7 @@ export default function SellPage() {
 
     setLoading(true);
     try {
-      const auction = await createAuction({ input, accessToken });
+      const auction = await createAuction({ input, accessToken: "" });
       setSuccess(`Listing created. Auction ID: ${auction.id}`);
       setTitle("");
       setDescription("");
@@ -159,7 +157,7 @@ export default function SellPage() {
           Upload listing photos from your device, then publish the listing.
         </p>
 
-        {!getAccessToken() ? (
+        {!hasStoredSession() ? (
           <p className="mt-4 rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--color-warning)", color: "var(--color-warning)", background: "var(--color-warning-muted)" }}>
             You are not signed in.{" "}
             <Link href="/auth?next=/sell" className="underline">

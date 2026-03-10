@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, ShieldCheck, Wallet, BadgeCheck } from "luci
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { formatCurrency } from "@/lib/format";
+import { useLiveAuctions } from "@/hooks/use-live-auctions";
 import type { Auction } from "@/types/auction";
 
 interface HomeHeroCarouselProps {
@@ -12,7 +13,8 @@ interface HomeHeroCarouselProps {
 }
 
 export function HomeHeroCarousel({ items }: HomeHeroCarouselProps) {
-  const slides = useMemo(() => items.slice(0, 5), [items]);
+  const liveItems = useLiveAuctions(items);
+  const slides = useMemo(() => liveItems.slice(0, 5), [liveItems]);
   const [index, setIndex] = useState(0);
 
   useEffect(() => {

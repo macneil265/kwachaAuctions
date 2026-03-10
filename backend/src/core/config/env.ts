@@ -31,6 +31,7 @@ const envSchema = z.object({
   JWT_ACCESS_EXPIRES_IN: optionalString.default("15m"),
   JWT_REFRESH_SECRET: optionalString,
   JWT_REFRESH_EXPIRES_IN: optionalString.default("7d"),
+  AUTH_IDENTITY_ENCRYPTION_KEY: optionalString,
   OAUTH_GOOGLE_CLIENT_ID: optionalString,
   OAUTH_GOOGLE_CLIENT_SECRET: optionalString,
   OAUTH_GOOGLE_REDIRECT_URI: optionalString,
@@ -47,6 +48,14 @@ const envSchema = z.object({
     .default(4),
 })
   .superRefine((data, ctx) => {
+    if (data.NODE_ENV === "production" && data.SKIP_EXTERNAL_SERVICES) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "SKIP_EXTERNAL_SERVICES cannot be enabled in production",
+        path: ["SKIP_EXTERNAL_SERVICES"],
+      });
+    }
+
     if (!data.SKIP_EXTERNAL_SERVICES && !data.DATABASE_URL) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -68,6 +77,19 @@ const envSchema = z.object({
         code: z.ZodIssueCode.custom,
         message: "JWT_REFRESH_SECRET is required",
         path: ["JWT_REFRESH_SECRET"],
+      });
+    }
+
+    const oauthConfigured = Boolean(
+      (data.OAUTH_GOOGLE_CLIENT_ID && data.OAUTH_GOOGLE_CLIENT_SECRET && data.OAUTH_GOOGLE_REDIRECT_URI)
+        || (data.OAUTH_FACEBOOK_CLIENT_ID && data.OAUTH_FACEBOOK_CLIENT_SECRET && data.OAUTH_FACEBOOK_REDIRECT_URI),
+    );
+
+    if (oauthConfigured && !data.AUTH_IDENTITY_ENCRYPTION_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "AUTH_IDENTITY_ENCRYPTION_KEY is required when OAuth providers are enabled",
+        path: ["AUTH_IDENTITY_ENCRYPTION_KEY"],
       });
     }
   });

@@ -1,5 +1,3 @@
-export const ACCESS_TOKEN_KEY = "kwacha_access_token";
-export const REFRESH_TOKEN_KEY = "kwacha_refresh_token";
 export const USER_KEY = "kwacha_user";
 
 export interface StoredUser {
@@ -10,30 +8,26 @@ export interface StoredUser {
   authProviders?: Array<"google" | "facebook">;
 }
 
-export function setAuthSession(params: { accessToken: string; refreshToken: string; user: StoredUser }) {
+export function setAuthSession(params: { user: StoredUser }) {
   if (typeof window === "undefined") return;
-  localStorage.setItem(ACCESS_TOKEN_KEY, params.accessToken);
-  localStorage.setItem("accessToken", params.accessToken);
-  localStorage.setItem(REFRESH_TOKEN_KEY, params.refreshToken);
   localStorage.setItem(USER_KEY, JSON.stringify(params.user));
 }
 
 export function clearAuthSession() {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem("accessToken");
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
 }
 
 export function getAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(ACCESS_TOKEN_KEY) ?? localStorage.getItem("accessToken");
+  return null;
 }
 
 export function getRefreshToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem(REFRESH_TOKEN_KEY);
+  return null;
+}
+
+export function hasStoredSession(): boolean {
+  return Boolean(getStoredUser());
 }
 
 export function getStoredUser(): StoredUser | null {

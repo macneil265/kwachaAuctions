@@ -11,7 +11,7 @@ export default async function AuctionDetailPage({ params }: AuctionDetailPagePro
   const initialNowMs = Date.now();
 
   return (
-    <section className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+    <section className="mx-auto w-full max-w-screen-2xl px-6 py-10 lg:px-10">
       <RealtimeAuctionPanel auctionId={id} initialAuction={auction} initialBids={bids.items} initialNowMs={initialNowMs} />
     </section>
   );

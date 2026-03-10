@@ -15,6 +15,11 @@ type ApiError = {
   data?: unknown;
 };
 
+type ApiFetchInit = RequestInit & {
+  skipAuthRefresh?: boolean;
+};
+const CSRF_COOKIE_NAME = "kwacha_csrf_token";
+
 export class ApiRequestError extends Error {
   statusCode: number;
   data?: unknown;
@@ -27,8 +32,80 @@ export class ApiRequestError extends Error {
   }
 }
 
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+
+  for (const part of document.cookie.split(";")) {
+    const [key, ...valueParts] = part.trim().split("=");
+    if (key === name) {
+      const value = valueParts.join("=");
+      return value ? decodeURIComponent(value) : null;
+    }
+  }
+
+  return null;
+}
+
+export async function ensureCsrfCookie(): Promise<string | null> {
+  const existing = readCookie(CSRF_COOKIE_NAME);
+  if (existing) return existing;
+
+  const response = await fetch(`${API_BASE_URL}/auth/csrf`, {
+    credentials: "include",
+  });
+  if (!response.ok) return null;
+
+  return readCookie(CSRF_COOKIE_NAME);
+}
+
+export function getCsrfCookieToken(): string | null {
+  return readCookie(CSRF_COOKIE_NAME);
+}
+
+async function fetchWithSession(input: string, init?: ApiFetchInit): Promise<Response> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const headers = new Headers(init?.headers ?? {});
+
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+    const csrfToken = await ensureCsrfCookie();
+    if (csrfToken) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+  }
+
+  const response = await fetch(input, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+
+  if (init?.skipAuthRefresh || response.status !== 401 || input.endsWith("/auth/refresh")) {
+    return response;
+  }
+
+  const refreshResponse = await fetch(`${API_BASE_URL}/auth/refresh`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(headers.get("X-CSRF-Token") ? { "X-CSRF-Token": headers.get("X-CSRF-Token")! } : {}),
+    },
+    body: JSON.stringify({}),
+  });
+
+  if (!refreshResponse.ok) {
+    return response;
+  }
+
+  return fetch(input, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+}
+
 async function apiGet<T>(path: string, init?: NextRequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetchWithSession(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -47,7 +124,7 @@ async function apiGet<T>(path: string, init?: NextRequestInit): Promise<T> {
   return payload.data;
 }
 
-export interface PlaceBidResponse {
+export interface PlaceBidPlacedResponse {
   bid: Bid;
   auction: Auction;
   autoBid?: Bid;
@@ -55,6 +132,13 @@ export interface PlaceBidResponse {
     extendedBySeconds?: number;
   };
 }
+
+export interface PlaceBidMaxUpdatedResponse {
+  auction: Auction;
+  maxProxyAmount: number;
+}
+
+export type PlaceBidResponse = PlaceBidPlacedResponse | PlaceBidMaxUpdatedResponse;
 
 export interface CreateAuctionInput {
   title: string;
@@ -88,14 +172,78 @@ export interface AuthProviderInfo {
 }
 
 export interface AuthPayload {
-  accessToken: string;
-  refreshToken: string;
   user: AuthUser;
+  requiresProfileCompletion?: boolean;
+}
+
+export interface AdminPendingAuction {
+  id: string;
+  sellerId: string;
+  title: string;
+  status: string | null;
+  rejectionReason: string | null;
+  createdAt: string | null;
+  seller?: { id: string; email: string };
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  name: string | null;
+  roles: string[];
+  isVerified: boolean;
+  isBanned: boolean;
+  createdAt: string | null;
+  authProviders: OAuthProvider[];
+}
+
+export interface AdminUsersResponse {
+  items: AdminUserItem[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface AdminFinanceOverview {
+  summary: {
+    pendingTransactions: number;
+    completedTransactions: number;
+    totalGrossAmount: number;
+    escrowHeld: number;
+    escrowReleased: number;
+    escrowDisputed: number;
+  };
+  recentTransactions: Array<{
+    id: string;
+    type: string;
+    status: string | null;
+    grossAmount: number;
+    netAmount: number;
+    createdAt: string | null;
+    auctionId: string | null;
+  }>;
+}
+
+export interface AdminAnalyticsOverview {
+  summary: {
+    totalUsers: number;
+    totalSellers: number;
+    totalAuctions: number;
+    activeAuctions: number;
+    endedAuctions: number;
+    completedAuctions: number;
+    totalBids: number;
+    avgBidsPerAuction: number;
+  };
 }
 
 export async function loginUser(params: { email: string; password: string }): Promise<AuthPayload> {
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/login`, {
     method: "POST",
+    skipAuthRefresh: true,
     headers: {
       "Content-Type": "application/json",
     },
@@ -113,8 +261,9 @@ export async function loginUser(params: { email: string; password: string }): Pr
 }
 
 export async function registerUser(params: { name: string; email: string; password: string; role: "buyer" | "seller" }): Promise<AuthPayload> {
-  const response = await fetch(`${API_BASE_URL}/auth/register`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/register`, {
     method: "POST",
+    skipAuthRefresh: true,
     headers: {
       "Content-Type": "application/json",
     },
@@ -131,13 +280,12 @@ export async function registerUser(params: { name: string; email: string; passwo
   return payload.data;
 }
 
-export async function logoutUser(params: { refreshToken: string }): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/auth/logout`, {
+export async function logoutUser(): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/logout`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify(params),
   });
 
   const payload = (await response.json()) as ApiOk<null> | ApiError;
@@ -155,11 +303,10 @@ export async function listAuthProviders(): Promise<AuthProviderInfo[]> {
 }
 
 export async function createProviderLinkIntent(params: { provider: OAuthProvider; accessToken: string }): Promise<{ provider: OAuthProvider; authorizationUrl: string | null }> {
-  const response = await fetch(`${API_BASE_URL}/auth/providers/${params.provider}/link`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/providers/${params.provider}/link`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${params.accessToken}`,
     },
   });
 
@@ -173,8 +320,9 @@ export async function createProviderLinkIntent(params: { provider: OAuthProvider
 }
 
 export async function createGoogleSignInIntent(params?: { returnTo?: string }): Promise<{ provider: OAuthProvider; authorizationUrl: string | null }> {
-  const response = await fetch(`${API_BASE_URL}/auth/providers/google/signin`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/providers/google/signin`, {
     method: "POST",
+    skipAuthRefresh: true,
     headers: {
       "Content-Type": "application/json",
     },
@@ -191,8 +339,9 @@ export async function createGoogleSignInIntent(params?: { returnTo?: string }): 
 }
 
 export async function createFacebookSignInIntent(params?: { returnTo?: string }): Promise<{ provider: OAuthProvider; authorizationUrl: string | null }> {
-  const response = await fetch(`${API_BASE_URL}/auth/providers/facebook/signin`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/providers/facebook/signin`, {
     method: "POST",
+    skipAuthRefresh: true,
     headers: {
       "Content-Type": "application/json",
     },
@@ -209,8 +358,9 @@ export async function createFacebookSignInIntent(params?: { returnTo?: string })
 }
 
 export async function exchangeOAuthCode(params: { code: string }): Promise<AuthPayload> {
-  const response = await fetch(`${API_BASE_URL}/auth/oauth/exchange`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/oauth/exchange`, {
     method: "POST",
+    skipAuthRefresh: true,
     headers: {
       "Content-Type": "application/json",
     },
@@ -226,12 +376,157 @@ export async function exchangeOAuthCode(params: { code: string }): Promise<AuthP
   return payload.data;
 }
 
+export async function completeProfile(params: { role: "buyer" | "seller" }): Promise<{ user: AuthUser }> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/complete-profile`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ role: params.role }),
+  });
+
+  const payload = (await response.json()) as ApiOk<{ user: AuthUser }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Profile completion failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data;
+}
+
+export async function listPendingAdminAuctions(params: { accessToken: string }): Promise<AdminPendingAuction[]> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/pending`, {
+    headers: {
+      "Content-Type": "application/json",
+    },
+    cache: "no-store",
+  });
+
+  const payload = (await response.json()) as ApiOk<{ items: AdminPendingAuction[] }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Failed to load pending auctions";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data.items;
+}
+
+export async function approvePendingAuction(params: { id: string; accessToken: string }): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${params.id}/approve`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
+  const payload = (await response.json()) as ApiOk<unknown> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Approve failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+}
+
+export async function rejectPendingAuction(params: { id: string; reason: string; accessToken: string }): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${params.id}/reject`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ reason: params.reason }),
+  });
+  const payload = (await response.json()) as ApiOk<unknown> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Reject failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+}
+
+export async function listAdminUsers(params: { accessToken: string; page?: number; limit?: number; role?: "buyer" | "seller" | "admin"; search?: string }): Promise<AdminUsersResponse> {
+  const query = new URLSearchParams();
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.role) query.set("role", params.role);
+  if (params.search) query.set("search", params.search);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/users${suffix}`, {
+    headers: {
+      "Content-Type": "application/json",
+    },
+    cache: "no-store",
+  });
+
+  const payload = (await response.json()) as ApiOk<AdminUsersResponse> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Failed to load users";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data;
+}
+
+export async function updateAdminUserRoles(params: { id: string; roles: Array<"buyer" | "seller" | "admin">; accessToken: string }): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/users/${params.id}/roles`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ roles: params.roles }),
+  });
+
+  const payload = (await response.json()) as ApiOk<unknown> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Failed to update roles";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+}
+
+export async function getAdminFinanceOverview(params: { accessToken: string }): Promise<AdminFinanceOverview> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/finance/overview`, {
+    headers: {
+      "Content-Type": "application/json",
+    },
+    cache: "no-store",
+  });
+
+  const payload = (await response.json()) as ApiOk<AdminFinanceOverview> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Failed to load finance overview";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data;
+}
+
+export async function getAdminAnalyticsOverview(params: { accessToken: string }): Promise<AdminAnalyticsOverview> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/analytics/overview`, {
+    headers: {
+      "Content-Type": "application/json",
+    },
+    cache: "no-store",
+  });
+
+  const payload = (await response.json()) as ApiOk<AdminAnalyticsOverview> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Failed to load analytics overview";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data;
+}
+
 export async function unlinkProvider(params: { provider: OAuthProvider; accessToken: string }): Promise<void> {
-  const response = await fetch(`${API_BASE_URL}/auth/providers/${params.provider}/unlink`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/providers/${params.provider}/unlink`, {
     method: "DELETE",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${params.accessToken}`,
     },
   });
 
@@ -244,11 +539,10 @@ export async function unlinkProvider(params: { provider: OAuthProvider; accessTo
 }
 
 export async function placeBid(params: { auctionId: string; amount: number; accessToken: string }): Promise<PlaceBidResponse> {
-  const response = await fetch(`${API_BASE_URL}/auctions/${params.auctionId}/bids`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.auctionId}/bids`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${params.accessToken}`,
     },
     body: JSON.stringify({ amount: params.amount }),
   });
@@ -265,11 +559,10 @@ export async function placeBid(params: { auctionId: string; amount: number; acce
 }
 
 export async function createAuction(params: { input: CreateAuctionInput; accessToken: string }): Promise<Auction> {
-  const response = await fetch(`${API_BASE_URL}/auctions`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${params.accessToken}`,
     },
     body: JSON.stringify(params.input),
   });
@@ -288,11 +581,8 @@ export async function uploadListingImages(params: { files: File[]; accessToken: 
   const formData = new FormData();
   params.files.forEach((file) => formData.append("images", file));
 
-  const response = await fetch(`${API_BASE_URL}/uploads/images`, {
+  const response = await fetchWithSession(`${API_BASE_URL}/uploads/images`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${params.accessToken}`,
-    },
     body: formData,
   });
 

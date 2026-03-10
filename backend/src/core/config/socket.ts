@@ -8,6 +8,9 @@ import { verifyAccessToken } from "../utils/auth";
 
 let io: SocketIOServer | null = null;
 const auctionRoomSchema = z.object({ auctionId: z.string().uuid() });
+const ACCESS_COOKIE_NAME = "kwacha_access_token";
+const CSRF_COOKIE_NAME = "kwacha_csrf_token";
+const FRONTEND_ORIGIN = new URL(env.FRONTEND_URL).origin;
 
 export function initSocket(server: HttpServer): SocketIOServer {
   if (io) {
@@ -23,16 +26,33 @@ export function initSocket(server: HttpServer): SocketIOServer {
 
   io.use(async (socket, next) => {
     try {
-      const authToken = typeof socket.handshake.auth?.token === "string" ? socket.handshake.auth.token : undefined;
-      const headerToken = extractBearerToken(socket.handshake.headers.authorization);
-      const token = authToken ?? headerToken;
+      const origin = typeof socket.handshake.headers.origin === "string" ? socket.handshake.headers.origin : undefined;
+      if (origin !== FRONTEND_ORIGIN) {
+        next(new Error("Forbidden: invalid socket origin"));
+        return;
+      }
 
-      if (!token) {
+      const authToken = typeof socket.handshake.auth?.token === "string" ? socket.handshake.auth.token : undefined;
+      const csrfCookieToken = extractCookieToken(socket.handshake.headers.cookie, CSRF_COOKIE_NAME);
+      const accessToken = extractBearerToken(socket.handshake.headers.authorization)
+        ?? extractCookieToken(socket.handshake.headers.cookie, ACCESS_COOKIE_NAME);
+
+      if (!authToken) {
         next(new Error("Unauthorized: missing socket token"));
         return;
       }
 
-      const payload = verifyAccessToken(token);
+      if (!csrfCookieToken || authToken !== csrfCookieToken) {
+        next(new Error("Unauthorized: invalid socket token"));
+        return;
+      }
+
+      if (!accessToken) {
+        next(new Error("Unauthorized: missing session cookie"));
+        return;
+      }
+
+      const payload = verifyAccessToken(accessToken);
       const user = await prisma.user.findUnique({ where: { id: payload.sub } });
       if (!user) {
         next(new Error("Unauthorized: invalid socket token"));
@@ -115,4 +135,20 @@ function extractBearerToken(authorization?: string | string[]): string | null {
     return null;
   }
   return authorization.slice(7);
+}
+
+function extractCookieToken(cookieHeader: string | string[] | undefined, name: string): string | null {
+  if (!cookieHeader || Array.isArray(cookieHeader)) {
+    return null;
+  }
+
+  for (const part of cookieHeader.split(";")) {
+    const [key, ...valueParts] = part.trim().split("=");
+    if (key === name) {
+      const value = valueParts.join("=");
+      return value ? decodeURIComponent(value) : null;
+    }
+  }
+
+  return null;
 }

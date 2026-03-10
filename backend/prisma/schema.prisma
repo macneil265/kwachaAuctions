@@ -342,7 +342,6 @@ enum transaction_status {
 
 enum oauth_provider {
   google
-  x
   facebook
 }
 
