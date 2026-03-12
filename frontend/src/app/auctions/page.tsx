@@ -1,10 +1,21 @@
+import type { Metadata } from "next";
 import { AuctionFiltersBar } from "@/components/auctions/auction-filters-bar";
+import { AuctionsHeaderBadge } from "@/components/auctions/auctions-header-badge";
 import { LiveAuctionGrid } from "@/components/auctions/live-auction-grid";
 import { getAuctions } from "@/lib/api";
 import type { Auction } from "@/types/auction";
 
-export const metadata = {
-  title: "Auctions | KwachaAuctions",
+export const metadata: Metadata = {
+  title: "Live auctions | KwachaAuctions",
+  description: "Browse live and upcoming auctions on KwachaAuctions. Filter by status, category, and price to find items to bid on in Malawi.",
+  alternates: {
+    canonical: "/auctions",
+  },
+  openGraph: {
+    title: "Live auctions | KwachaAuctions",
+    description: "Discover live and upcoming auctions on KwachaAuctions.",
+    type: "website",
+  },
 };
 
 interface AuctionsPageProps {
@@ -63,9 +74,12 @@ export default async function AuctionsPage({ searchParams }: AuctionsPageProps) 
   return (
     <section className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="mb-4">
-        <h1 className="text-2xl font-semibold" style={{ color: "var(--app-text)" }}>
-          Live Auctions
-        </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-semibold" style={{ color: "var(--app-text)" }}>
+            Live Auctions
+          </h1>
+          <AuctionsHeaderBadge />
+        </div>
         <p className="mt-1 text-sm" style={{ color: "var(--app-muted)" }}>
           {pagination.total} listing(s) available
         </p>

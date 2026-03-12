@@ -3,9 +3,12 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { env } from "../../core/config/env";
 import { logger } from "../../core/config/logger";
+import { notification_type } from "@prisma/client";
 import { prisma } from "../../core/config/prisma";
 import { claimBidDeduplication, consumeBidRateLimit, isRedisConfigured } from "../../core/config/redis";
 import { getAuctionRoom, getIO } from "../../core/config/socket";
+import { emitAdminActivity } from "../notifications/admin-activity.service";
+import { createNotifications, emitAdminNotifications, listAdminRecipientIds } from "../notifications/notifications.service";
 
 const AUCTION_CATEGORIES = ["physical_goods", "digital_assets", "real_estate", "vehicles", "art_collectibles", "general"] as const;
 const AUCTION_STATUSES = [
@@ -212,6 +215,30 @@ export async function createAuction(req: Request, res: Response): Promise<void> 
       message: "Auction created and pending review",
       data: { auction: toAuctionResponse(auction) },
     });
+
+    try {
+      const adminIds = await listAdminRecipientIds();
+      const created = await createNotifications(
+        adminIds.map((adminId) => ({
+          recipientId: adminId,
+          type: notification_type.new_message,
+          message: `New listing pending review: ${auction.title}`,
+          auctionId: auction.id,
+        })),
+      );
+      emitAdminNotifications(created);
+      const actorLabel = typeof req.user?.name === "string" ? req.user.name : typeof req.user?.email === "string" ? req.user.email : null;
+      emitAdminActivity({
+        id: `listing:${auction.id}`,
+        type: "listing",
+        message: `New listing pending review: ${auction.title}`,
+        timestamp: new Date().toISOString(),
+        actor: actorLabel,
+        auctionId: auction.id,
+      });
+    } catch (notifyError) {
+      logger.warn("Failed to notify admins about new listing", { auctionId: auction.id, error: notifyError });
+    }
   } catch (error) {
     logger.error("Create auction failed", error, { route: "/api/v1/auctions" });
     res.status(500).json({ status: "error", message: "Failed to create auction" });
@@ -425,6 +452,11 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
           return { kind: "not_active" as const };
         }
 
+        const meta = (auction.metadata ?? {}) as Record<string, unknown>;
+        if (Boolean(meta.adminFreezeBidding)) {
+          return { kind: "frozen" as const };
+        }
+
         if (auction.end_time.getTime() <= Date.now()) {
           return { kind: "ended" as const };
         }
@@ -558,6 +590,10 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
         res.status(400).json({ status: "error", message: "Only active auctions can receive bids" });
         return;
       }
+      if (result.kind === "frozen") {
+        res.status(403).json({ status: "error", message: "Bidding is temporarily frozen for this auction" });
+        return;
+      }
 
       if (result.kind === "ended") {
         res.status(400).json({ status: "error", message: "Auction has already ended" });
@@ -576,7 +612,7 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
       if (result.kind === "already_highest") {
         res.status(409).json({
           status: "error",
-          message: "You already have the leading bid on this auction. Raise your maximum bid if you want automatic proxy bidding to continue to a higher limit.",
+          message: "You’re already winning. Increase your max auto-bid if you want us to keep bidding higher for you.",
         });
         return;
       }
@@ -604,6 +640,64 @@ export async function placeBid(req: Request, res: Response): Promise<void> {
         getIO().to(room).emit("bid:placed", bidPayload);
       } catch (socketError) {
         logger.warn("Socket emit failed for bid:placed", { auctionId, error: socketError });
+      }
+
+      try {
+        const auctionTitle = result.auction?.title ?? "auction";
+        const sellerId = result.auction?.sellerId ?? null;
+        const adminIds = await listAdminRecipientIds();
+        const notificationInputs: Array<{
+          recipientId: string;
+          type: notification_type;
+          message: string;
+          auctionId?: string | null;
+        }> = [];
+
+        if (sellerId) {
+          notificationInputs.push({
+            recipientId: sellerId,
+            type: notification_type.new_bid_on_listing,
+            message: `New bid on your listing: ${auctionTitle}`,
+            auctionId: result.auction?.id ?? null,
+          });
+        }
+
+        notificationInputs.push({
+          recipientId: bidderId,
+          type: notification_type.new_bid_on_listing,
+          message: `Your bid was placed on ${auctionTitle}`,
+          auctionId: result.auction?.id ?? null,
+        });
+
+        for (const adminId of adminIds) {
+          notificationInputs.push({
+            recipientId: adminId,
+            type: notification_type.new_bid_on_listing,
+            message: `Bid placed on ${auctionTitle}`,
+            auctionId: result.auction?.id ?? null,
+          });
+        }
+
+        const uniqueInputs = Array.from(
+          new Map(notificationInputs.map((item) => [`${item.recipientId}:${item.type}:${item.message}`, item])).values(),
+        );
+        const created = await createNotifications(uniqueInputs);
+        const adminCreated = created.filter((item) => adminIds.includes(item.recipient_id));
+        emitAdminNotifications(adminCreated);
+
+        const actorLabel = typeof req.user?.name === "string" ? req.user.name : typeof req.user?.email === "string" ? req.user.email : null;
+        emitAdminActivity({
+          id: `bid:${result.bid.id}`,
+          type: "bid",
+          message: `Bid placed on ${auctionTitle}`,
+          timestamp: new Date().toISOString(),
+          actor: actorLabel,
+          auctionId: result.auction?.id ?? null,
+          amount: result.bid.amount,
+          currency: "MWK",
+        });
+      } catch (notifyError) {
+        logger.warn("Failed to create bid notifications", { auctionId, error: notifyError });
       }
 
       res.status(201).json({

@@ -25,6 +25,15 @@ function isUserBanned(user: unknown): boolean {
   return Boolean(candidate.is_banned ?? candidate.isBanned ?? false);
 }
 
+function getSuspendedUntil(user: unknown): Date | null {
+  const candidate = (user ?? {}) as Record<string, unknown>;
+  const raw = candidate.suspended_until ?? candidate.suspendedUntil;
+  if (!raw) return null;
+  const parsed = new Date(raw as string);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed;
+}
+
 function extractUserRoles(user: unknown): string[] {
   const candidate = (user ?? {}) as Record<string, unknown>;
   const roles = Array.isArray(candidate.roles) ? candidate.roles.filter((value): value is string => typeof value === "string") : [];
@@ -46,6 +55,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 
     const payload = verifyAccessToken(token);
 
+    if (payload.readOnly && !["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      res.status(403).json({ status: "error", message: "Impersonation tokens are read-only" });
+      return;
+    }
+
     const user = await prisma.user.findUnique({ where: { id: payload.sub } });
     if (!user) {
       res.status(401).json({ status: "error", message: "Invalid token" });
@@ -57,7 +71,20 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       return;
     }
 
+    const suspendedUntil = getSuspendedUntil(user);
+    if (suspendedUntil && suspendedUntil.getTime() > Date.now()) {
+      res.status(403).json({
+        status: "error",
+        message: "Account is suspended",
+        data: { suspendedUntil: suspendedUntil.toISOString() },
+      });
+      return;
+    }
+
     req.user = user as unknown as Express.AuthUser;
+    if (payload.impersonatedBy) {
+      (req as any).impersonatedBy = payload.impersonatedBy;
+    }
     next();
   } catch {
     res.status(401).json({ status: "error", message: "Unauthorized" });

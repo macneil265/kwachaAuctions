@@ -22,7 +22,7 @@ export default function AdminModerationPage() {
     setLoading(true);
     setError("");
     try {
-      const data = await listPendingAdminAuctions({ accessToken: "" });
+      const data = await listPendingAdminAuctions();
       setItems(data);
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -46,7 +46,7 @@ export default function AdminModerationPage() {
     setActionId(id);
     setError("");
     try {
-      await approvePendingAuction({ id, accessToken: "" });
+      await approvePendingAuction({ id });
       await load();
     } catch (err) {
       if (err instanceof ApiRequestError) setError(err.message);
@@ -66,7 +66,7 @@ export default function AdminModerationPage() {
     setActionId(id);
     setError("");
     try {
-      await rejectPendingAuction({ id, reason, accessToken: "" });
+      await rejectPendingAuction({ id, reason });
       await load();
     } catch (err) {
       if (err instanceof ApiRequestError) setError(err.message);

@@ -1,11 +1,14 @@
 "use client";
 
+import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { clearAuthSession, hasStoredSession, setAuthSession } from "@/lib/auth-storage";
 import { ApiRequestError, completeProfile as completeSocialProfile, createFacebookSignInIntent, createGoogleSignInIntent, createProviderLinkIntent, exchangeOAuthCode, listAuthProviders, loginUser, type OAuthProvider, registerUser } from "@/lib/api";
+import { authSchema, type AuthFormInput } from "@/lib/validation";
 
 type AuthMode = "login" | "register";
 type Role = "buyer" | "seller";
@@ -39,6 +42,8 @@ function normalizeNextPath(path: string | null | undefined): string {
     || path === "/sell"
     || path === "/dashboard/seller"
     || path.startsWith("/dashboard/admin")
+    || path === "/admin/login"
+    || path.startsWith("/admin/dashboard")
   ) {
     return path;
   }
@@ -69,10 +74,6 @@ function FacebookIcon() {
 export default function AuthPage() {
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>("login");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState<Role>("buyer");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [socialLoading, setSocialLoading] = useState<OAuthProvider | null>(null);
@@ -85,6 +86,18 @@ export default function AuthPage() {
   const [completionRole, setCompletionRole] = useState<Role>("buyer");
   const [completingProfile, setCompletingProfile] = useState(false);
   const oauthExchangeStarted = useRef(false);
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+    reset,
+  } = useForm<AuthFormInput>({
+    resolver: zodResolver(authSchema),
+    defaultValues: {
+      mode: "login",
+      role: "buyer",
+    },
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -100,6 +113,7 @@ export default function AuthPage() {
     setOauthCode(oauthCodeParam);
     if (modeParam === "register") {
       setMode("register");
+      reset((current) => ({ ...current, mode: "register" }));
     }
     if (oauthStatusParam === "linked" && (oauth === "google" || oauth === "facebook")) {
       setSocialMessage(`${oauth[0].toUpperCase()}${oauth.slice(1)} account linked successfully.`);
@@ -176,15 +190,19 @@ export default function AuthPage() {
     completeOAuthSignIn();
   }, [nextPath, oauthCode, oauthStatus, router]);
 
-  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function onSubmit(values: AuthFormInput) {
     setError("");
     setLoading(true);
     try {
+      const parsed = authSchema.parse(values);
+      const trimmedEmail = values.email.trim();
+      const trimmedName = values.name?.trim() ?? "";
+      const isLogin = mode === "login";
+
       const payload =
-        mode === "login"
-          ? await loginUser({ email: email.trim(), password })
-          : await registerUser({ name: name.trim(), email: email.trim(), password, role });
+        isLogin
+          ? await loginUser({ email: trimmedEmail, password: values.password })
+          : await registerUser({ name: trimmedName, email: trimmedEmail, password: values.password, role: parsed.role });
 
       setAuthSession({
         user: {
@@ -200,7 +218,7 @@ export default function AuthPage() {
     } catch (err) {
       clearAuthSession();
       if (err instanceof ApiRequestError) {
-        setError(err.message);
+          setError(err.message);
       } else {
         setError("Unable to authenticate. Please try again.");
       }
@@ -253,7 +271,7 @@ export default function AuthPage() {
     setSocialLoading("google");
     try {
       const data = hasSession
-        ? await createProviderLinkIntent({ provider: "google", accessToken: "" })
+        ? await createProviderLinkIntent({ provider: "google" })
         : await createGoogleSignInIntent({ returnTo: normalizeNextPath(nextPath) });
       if (!data.authorizationUrl) {
         setError("Google OAuth authorization URL was not returned.");
@@ -278,7 +296,7 @@ export default function AuthPage() {
     setSocialLoading("facebook");
     try {
       const data = hasSession
-        ? await createProviderLinkIntent({ provider: "facebook", accessToken: "" })
+        ? await createProviderLinkIntent({ provider: "facebook" })
         : await createFacebookSignInIntent({ returnTo: normalizeNextPath(nextPath) });
       if (!data.authorizationUrl) {
         setError("Facebook OAuth authorization URL was not returned.");
@@ -346,13 +364,18 @@ export default function AuthPage() {
             </Button>
           </form>
         ) : (
-          <form className="mt-4 space-y-3" onSubmit={onSubmit}>
+          <form className="mt-4 space-y-3" onSubmit={handleSubmit(onSubmit)}>
           {mode === "register" ? (
             <div>
               <label htmlFor="name" className="mb-1 block text-sm" style={{ color: "var(--app-text)" }}>
                 Full Name
               </label>
-              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} required />
+              <Input id="name" {...register("name")} />
+              {errors.name ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                  {errors.name.message}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -360,14 +383,24 @@ export default function AuthPage() {
             <label htmlFor="email" className="mb-1 block text-sm" style={{ color: "var(--app-text)" }}>
               Email
             </label>
-            <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            <Input id="email" type="email" {...register("email")} />
+            {errors.email ? (
+              <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                {errors.email.message}
+              </p>
+            ) : null}
           </div>
 
           <div>
             <label htmlFor="password" className="mb-1 block text-sm" style={{ color: "var(--app-text)" }}>
               Password
             </label>
-            <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <Input id="password" type="password" {...register("password")} />
+            {errors.password ? (
+              <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                {errors.password.message}
+              </p>
+            ) : null}
           </div>
 
           {mode === "register" ? (
@@ -377,8 +410,7 @@ export default function AuthPage() {
               </label>
               <select
                 id="role"
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
+                {...register("role")}
                 className="h-9 w-full rounded-md border px-3 text-sm outline-none"
                 style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
               >

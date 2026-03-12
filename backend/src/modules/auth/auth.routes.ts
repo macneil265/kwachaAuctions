@@ -4,6 +4,7 @@ import {
   authErrorHandler,
   csrfToken,
   completeProfile,
+  adminLogin,
   exchangeOAuthCode,
   facebookOAuthCallback,
   googleOAuthCallback,
@@ -27,6 +28,14 @@ const loginRateLimit = createRateLimit({
   limit: 5,
   windowSeconds: 15 * 60,
   message: "Too many login attempts. Please try again later.",
+  keyParts: (req) => [typeof req.body?.email === "string" ? req.body.email.toLowerCase() : null],
+});
+
+const adminLoginRateLimit = createRateLimit({
+  keyPrefix: "auth:admin:login",
+  limit: 5,
+  windowSeconds: 15 * 60,
+  message: "Too many admin login attempts. Please try again later.",
   keyParts: (req) => [typeof req.body?.email === "string" ? req.body.email.toLowerCase() : null],
 });
 
@@ -58,6 +67,10 @@ authRouter.post("/register", registerRateLimit, (req, res) => {
 
 authRouter.post("/login", loginRateLimit, (req, res) => {
   login(req, res).catch((error) => authErrorHandler(error, "/api/v1/auth/login", res));
+});
+
+authRouter.post("/admin/login", adminLoginRateLimit, (req, res) => {
+  adminLogin(req, res).catch((error) => authErrorHandler(error, "/api/v1/auth/admin/login", res));
 });
 
 authRouter.post("/refresh", refreshRateLimit, (req, res) => {

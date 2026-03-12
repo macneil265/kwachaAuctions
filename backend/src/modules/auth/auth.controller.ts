@@ -1,3 +1,4 @@
+import { notification_type } from "@prisma/client";
 import { Request, Response } from "express";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
@@ -8,6 +9,8 @@ import { prisma } from "../../core/config/prisma";
 import { getRedis, isRedisConfigured } from "../../core/config/redis";
 import { clearCsrfToken, issueCsrfToken } from "../../core/security/csrf";
 import { encryptSecret } from "../../core/utils/encryption";
+import { emitAdminActivity } from "../notifications/admin-activity.service";
+import { createNotifications, emitAdminNotifications, listAdminRecipientIds } from "../notifications/notifications.service";
 import {
   createRefreshTokenId,
   getRefreshSession,
@@ -27,6 +30,28 @@ const registerSchema = z.object({
   phone: z.string().min(7).max(30).optional(),
   role: z.enum(["buyer", "seller"]).optional().default("buyer"),
 });
+
+async function notifyAdminsUserCreated(user: { id: string; email: string; name?: string | null }) {
+  const adminIds = await listAdminRecipientIds();
+  if (adminIds.length === 0) return;
+  const label = user.name ?? user.email ?? "New user";
+  const message = `New user registered: ${label}`;
+  const created = await createNotifications(
+    adminIds.map((adminId) => ({
+      recipientId: adminId,
+      type: notification_type.new_message,
+      message,
+    })),
+  );
+  emitAdminNotifications(created);
+  emitAdminActivity({
+    id: `user:${user.id}`,
+    type: "user",
+    message,
+    timestamp: new Date().toISOString(),
+    actor: null,
+  });
+}
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -121,6 +146,8 @@ function normalizeAuthRedirectPath(path?: string): string {
     || path === "/sell"
     || path === "/dashboard/seller"
     || path.startsWith("/dashboard/admin")
+    || path === "/admin/login"
+    || path.startsWith("/admin/dashboard")
   ) {
     return path;
   }
@@ -411,6 +438,11 @@ export async function register(req: Request, res: Response): Promise<void> {
       user: sanitizeUser(user),
     },
   });
+  try {
+    await notifyAdminsUserCreated({ id: user.id, email: user.email, name: user.name ?? null });
+  } catch (notifyError) {
+    logger.warn("Failed to notify admins about new registration", { userId: user.id, error: notifyError });
+  }
 }
 
 export async function login(req: Request, res: Response): Promise<void> {
@@ -454,6 +486,60 @@ export async function login(req: Request, res: Response): Promise<void> {
   res.json({
     status: "ok",
     message: "Login successful",
+    data: {
+      user: sanitizeUser(user),
+    },
+  });
+}
+
+export async function adminLogin(req: Request, res: Response): Promise<void> {
+  const parsed = loginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ status: "error", message: "Invalid request body", issues: parsed.error.flatten() });
+    return;
+  }
+
+  const { email, password } = parsed.data;
+
+  const user = await prisma.user.findUnique({
+    where: { email: email.toLowerCase() },
+    include: {
+      authIdentities: {
+        select: { provider: true },
+      },
+    },
+  });
+
+  if (!user) {
+    res.status(401).json({ status: "error", message: "Invalid credentials" });
+    return;
+  }
+
+  const hasAdminRole = Array.isArray(user.roles) && user.roles.includes("admin");
+  if (!hasAdminRole) {
+    res.status(403).json({ status: "error", message: "Account is not an admin" });
+    return;
+  }
+
+  const valid = await verifyPassword(password, user.passwordHash);
+  if (!valid) {
+    res.status(401).json({ status: "error", message: "Invalid credentials" });
+    return;
+  }
+
+  if (isUserBanned(user)) {
+    res.status(403).json({ status: "error", message: "Account is banned" });
+    return;
+  }
+
+  const tokens = await issueTokenPair({ id: user.id, email: user.email });
+  setAccessCookie(res, tokens.accessToken);
+  setRefreshCookie(res, tokens.refreshToken);
+  issueCsrfToken(res);
+
+  res.json({
+    status: "ok",
+    message: "Admin login successful",
     data: {
       user: sanitizeUser(user),
     },
@@ -968,6 +1054,11 @@ export async function googleOAuthCallback(req: Request, res: Response): Promise<
       });
       authUser = { id: createdUser.id, email: createdUser.email };
       socialUserCreated = true;
+      try {
+        await notifyAdminsUserCreated({ id: createdUser.id, email: createdUser.email, name: createdUser.name ?? null });
+      } catch (notifyError) {
+        logger.warn("Failed to notify admins about new Google user", { userId: createdUser.id, error: notifyError });
+      }
     }
 
     await prisma.authIdentity.upsert({
@@ -1177,6 +1268,11 @@ export async function facebookOAuthCallback(req: Request, res: Response): Promis
       });
       authUser = { id: createdUser.id, email: createdUser.email };
       socialUserCreated = true;
+      try {
+        await notifyAdminsUserCreated({ id: createdUser.id, email: createdUser.email, name: createdUser.name ?? null });
+      } catch (notifyError) {
+        logger.warn("Failed to notify admins about new Facebook user", { userId: createdUser.id, error: notifyError });
+      }
     }
 
     await prisma.authIdentity.upsert({

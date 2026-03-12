@@ -13,8 +13,17 @@ import { adminAnalyticsRouter } from "./modules/admin/admin.analytics.routes";
 import { adminAuctionsRouter } from "./modules/admin/admin.auctions.routes";
 import { adminFinanceRouter } from "./modules/admin/admin.finance.routes";
 import { adminUsersRouter } from "./modules/admin/admin.users.routes";
+import { adminDisputesRouter } from "./modules/admin/admin.disputes.routes";
+import { adminNotificationsRouter } from "./modules/admin/admin.notifications.routes";
+import { adminConfigRouter } from "./modules/admin/admin.config.routes";
+import { adminAuditRouter } from "./modules/admin/admin.audit.routes";
+import { adminHealthRouter } from "./modules/admin/admin.health.routes";
+import { adminOverviewRouter } from "./modules/admin/admin.overview.routes";
+import { adminActivityRouter } from "./modules/admin/admin.activity.routes";
+import { adminErrorsRouter } from "./modules/admin/admin.errors.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { auctionsRouter } from "./modules/auctions/auctions.routes";
+import { notificationsRouter } from "./modules/notifications/notifications.routes";
 import { uploadsRouter } from "./modules/uploads/uploads.routes";
 import { usersRouter } from "./modules/users/users.routes";
 
@@ -38,10 +47,19 @@ app.use("/api/v1", csrfProtection);
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/auctions", auctionsRouter);
 app.use("/api/v1/uploads", uploadsRouter);
+app.use("/api/v1/notifications", notificationsRouter);
 app.use("/api/v1/admin/auctions", adminAuctionsRouter);
 app.use("/api/v1/admin/users", adminUsersRouter);
 app.use("/api/v1/admin/finance", adminFinanceRouter);
 app.use("/api/v1/admin/analytics", adminAnalyticsRouter);
+app.use("/api/v1/admin/disputes", adminDisputesRouter);
+app.use("/api/v1/admin/notifications", adminNotificationsRouter);
+app.use("/api/v1/admin/config", adminConfigRouter);
+app.use("/api/v1/admin/audit", adminAuditRouter);
+app.use("/api/v1/admin/health", adminHealthRouter);
+app.use("/api/v1/admin/overview", adminOverviewRouter);
+app.use("/api/v1/admin/activity", adminActivityRouter);
+app.use("/api/v1/admin/errors", adminErrorsRouter);
 app.use("/api/v1/users", usersRouter);
 
 app.get("/health", (_req, res) => {

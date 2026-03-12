@@ -17,6 +17,8 @@ model User {
   is_verified                                    Boolean?         @default(false)
   is_banned                                      Boolean?         @default(false)
   ban_reason                                     String?
+  suspended_until                                DateTime?        @map("suspended_until") @db.Timestamptz(6)
+  suspension_reason                              String?          @map("suspension_reason")
   push_subscription                              Json?
   notification_prefs                             Json?            @default("{\"sms\": true, \"push\": true, \"email\": true, \"inApp\": true}")
   createdAt                                      DateTime?        @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -318,6 +320,26 @@ enum notification_type {
   dispute_opened
   dispute_resolved
   subscription_expiring
+}
+
+model admin_audit_events {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_id    String?  @db.Uuid
+  actor_email String?
+  action      String
+  entity_type String?
+  entity_id   String?
+  metadata    Json?
+  created_at  DateTime? @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at], map: "idx_admin_audit_created")
+  @@index([actor_id], map: "idx_admin_audit_actor")
+}
+
+model app_settings {
+  key        String   @id
+  value      Json?
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
 }
 
 enum subscription_plan {

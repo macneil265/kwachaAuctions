@@ -2,18 +2,29 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { getStoredUser } from "@/lib/auth-storage";
+import { useEffect, useState } from "react";
+import { getStoredUser, type StoredUser } from "@/lib/auth-storage";
+import { useUserNotifications } from "@/hooks/use-user-notifications";
 
 const NAV_ITEMS = [
   { href: "/dashboard/seller", label: "Seller Workspace", roles: ["seller", "admin"] },
+  { href: "/dashboard/notifications", label: "Notifications", roles: ["buyer", "seller", "admin"] },
   { href: "/dashboard/admin", label: "Admin Suite", roles: ["admin"] },
 ];
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const user = getStoredUser();
+  const [mounted, setMounted] = useState(false);
+  const [user, setUser] = useState<StoredUser | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+    setUser(getStoredUser());
+  }, [pathname]);
+
   const roles = user?.roles ?? [];
   const canSee = NAV_ITEMS.filter((item) => item.roles.some((role) => roles.includes(role)));
+  const { unreadCount } = useUserNotifications(30, { live: false, enabled: mounted && Boolean(user?.id) });
 
   return (
     <section className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
@@ -43,6 +54,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   }}
                 >
                   <span className="font-display font-semibold">{item.label}</span>
+                  {item.href === "/dashboard/notifications" && unreadCount > 0 ? (
+                    <span
+                      className="ml-2 inline-flex min-w-[20px] items-center justify-center rounded-full border px-1.5 text-[10px] font-semibold"
+                      style={{ borderColor: "var(--color-gold-primary)", color: "var(--app-text)", background: "var(--color-gold-muted)" }}
+                    >
+                      {unreadCount}
+                    </span>
+                  ) : null}
                 </Link>
               );
             })}

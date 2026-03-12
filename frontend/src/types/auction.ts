@@ -15,6 +15,7 @@ export type AuctionStatus =
 export interface SellerSummary {
   id: string;
   name: string | null;
+  email?: string | null;
 }
 
 export interface Auction {
@@ -38,6 +39,10 @@ export interface Auction {
   createdAt: string | null;
   updatedAt: string | null;
   seller?: SellerSummary;
+  adminFlagged?: boolean;
+  adminFlagReason?: string | null;
+  adminFlaggedAt?: string | null;
+  freezeBidding?: boolean;
 }
 
 export interface Bid {

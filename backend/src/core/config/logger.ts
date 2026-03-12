@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { env } from "./env";
@@ -6,6 +7,27 @@ type LogLevel = "INFO" | "WARN" | "ERROR";
 
 interface LogContext {
   [key: string]: unknown;
+}
+
+export interface RecentErrorEvent {
+  id: string;
+  timestamp: string;
+  message: string;
+  context?: LogContext;
+}
+
+const recentErrors: RecentErrorEvent[] = [];
+const RECENT_ERROR_LIMIT = 200;
+
+function recordErrorEvent(payload: RecentErrorEvent): void {
+  recentErrors.unshift(payload);
+  if (recentErrors.length > RECENT_ERROR_LIMIT) {
+    recentErrors.length = RECENT_ERROR_LIMIT;
+  }
+}
+
+export function getRecentErrors(limit = 20): RecentErrorEvent[] {
+  return recentErrors.slice(0, Math.max(0, limit));
 }
 
 function ensureLogDir(): string {
@@ -62,6 +84,12 @@ function write(level: LogLevel, message: string, context?: LogContext): void {
   appendFileSync(path.join(dir, "backend.log"), line, "utf8");
 
   if (level === "ERROR") {
+    recordErrorEvent({
+      id: randomUUID(),
+      timestamp,
+      message,
+      ...(context ? { context } : {}),
+    });
     appendFileSync(path.join(dir, "error.log"), line, "utf8");
   }
 }

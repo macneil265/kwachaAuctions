@@ -4,14 +4,14 @@ import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { Activity, Clock3, Loader2, Wifi, WifiOff } from "lucide-react";
 import { io, Socket } from "socket.io-client";
 import { toast } from "sonner";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { BidTable } from "@/components/auctions/bid-table";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { ApiRequestError, ensureCsrfCookie, getCsrfCookieToken, placeBid, type PlaceBidPlacedResponse } from "@/lib/api";
+import { ApiRequestError, ensureCsrfCookie, getCsrfCookieToken, placeBid, API_BASE_URL, type PlaceBidPlacedResponse } from "@/lib/api";
 import { hasStoredSession } from "@/lib/auth-storage";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatCurrency, formatCurrencyWhole, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Auction, Bid } from "@/types/auction";
 
@@ -63,6 +63,55 @@ function ringColor(percentage: number): string {
   return "var(--color-danger)";
 }
 
+type TimerState = "countdown" | "urgent" | "bid" | "bonus" | "ended";
+
+function timerArcColor(state: TimerState, ratio: number): string {
+  if (state === "bonus") return "var(--color-success)";
+  if (state === "bid") return "var(--color-danger)";
+  if (state === "urgent") return "var(--color-danger)";
+  if (state === "ended") return "var(--app-border)";
+  if (ratio > 0.5) return "var(--color-brand-primary)";
+  if (ratio > 0.2) return "var(--color-warning)";
+  return "var(--color-danger)";
+}
+
+function timerState(secondsLeft: number, flash: "none" | "bid" | "bonus"): TimerState {
+  if (secondsLeft <= 0) return "ended";
+  if (flash === "bonus") return "bonus";
+  if (flash === "bid") return "bid";
+  if (secondsLeft <= 10) return "urgent";
+  return "countdown";
+}
+
+function BidProgressBar({ progress }: { progress: number }) {
+  const clamped = Math.min(Math.max(progress, 0), 1);
+  return (
+    <div className="mt-2 w-full">
+      <div className="h-2 w-full rounded-full bg-[var(--app-border)] overflow-hidden">
+        <div
+          className="h-full rounded-full"
+          style={{
+            width: `${Math.round(clamped * 100)}%`,
+            background: ringColor(clamped),
+            transition: "width 0.3s ease, background 0.3s ease",
+          }}
+        />
+      </div>
+      <div className="mt-1 text-xs font-medium" style={{ color: "var(--app-muted)" }}>
+        Bid vs est. {Math.round(clamped * 100)}%
+      </div>
+    </div>
+  );
+}
+
+function formatRingAmount(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safe);
+}
+
 function mergeIncomingBids(current: Bid[], entries: Bid[]): Bid[] {
   const next = [...entries, ...current].filter((entry): entry is Bid => Boolean(entry?.id));
   const seen = new Set<string>();
@@ -110,12 +159,17 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
   const [formError, setFormError] = useState<string>("");
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [pendingAmount, setPendingAmount] = useState<number | null>(null);
+  const [maxBidInput, setMaxBidInput] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [selectedImage, setSelectedImage] = useState<string>("/image.jpg");
   const [imageDialogOpen, setImageDialogOpen] = useState<boolean>(false);
   const [hasSession, setHasSession] = useState<boolean>(false);
   const [animatedParent] = useAutoAnimate();
   const [recentCount, setRecentCount] = useState<number>(20);
+  const [flashState, setFlashState] = useState<"none" | "bid" | "bonus">("none");
+  const [flashAmount, setFlashAmount] = useState<number | null>(null);
+  const [totalSeconds, setTotalSeconds] = useState<number>(() => Math.max(1, getRemainingSeconds(initialAuction.endTime, initialNowMs)));
+  const reconnectTimer = useRef<number | null>(null);
 
   const minimumAllowedBid = useMemo(() => getMinimumAllowedBid(auction), [auction]);
   const estimatedValue = useMemo(() => getEstimatedValue(auction), [auction]);
@@ -124,6 +178,7 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
   const galleryImages = useMemo(() => (auction.images?.length ? auction.images : ["/image.jpg"]), [auction.images]);
   const statusStyles = useMemo(() => getStatusStyles(auction.status), [auction.status]);
   const participantCount = useMemo(() => new Set(bids.map((bid) => bid.bidderAlias)).size, [bids]);
+  const timeRatio = useMemo(() => Math.max(0, Math.min(1, remainingSeconds / totalSeconds)), [remainingSeconds, totalSeconds]);
 
   useEffect(() => {
     setHasSession(hasStoredSession());
@@ -135,6 +190,7 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
 
   useEffect(() => {
     setRemainingSeconds(getRemainingSeconds(auction.endTime, Date.now()));
+    setTotalSeconds(Math.max(1, getRemainingSeconds(auction.endTime, Date.now())));
   }, [auction.endTime, initialNowMs]);
 
   useEffect(() => {
@@ -154,6 +210,25 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
 
     let socket: Socket | null = null;
     let cancelled = false;
+    let retriedCsrf = false;
+
+    async function ensureSession() {
+      await ensureCsrfCookie();
+      await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfCookieToken() ?? "" },
+        body: JSON.stringify({}),
+      }).catch(() => {});
+    }
+
+    function scheduleReconnect() {
+      if (cancelled) return;
+      if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
+      reconnectTimer.current = window.setTimeout(() => {
+        connectSocket();
+      }, 2000);
+    }
 
     async function connectSocket() {
       const csrfToken = (await ensureCsrfCookie()) ?? getCsrfCookieToken();
@@ -182,24 +257,45 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
         setConnectionMessage("Subscribed to auction room");
       });
 
-      socket.on("bid:placed", (payload: { bid: Bid; auction: Auction; autoBid?: Bid }) => {
+      socket.on("bid:placed", (payload: { bid: Bid; auction: Auction; autoBid?: Bid; antiSniping?: { extendedBySeconds: number } }) => {
         setAuction(payload.auction);
         setBids((prev) => mergeIncomingBids(prev, [payload.bid, ...(payload.autoBid ? [payload.autoBid] : [])]));
+        setFlashAmount(payload.bid.amount);
+        setFlashState(payload.antiSniping ? "bonus" : "bid");
+        window.setTimeout(() => setFlashState("none"), 4500);
+        if (payload.antiSniping?.extendedBySeconds) {
+          const added = payload.antiSniping.extendedBySeconds;
+          setTotalSeconds((prev) => prev + added);
+          setRemainingSeconds((prev) => prev + added);
+        }
       });
 
       socket.on("disconnect", () => {
         setConnectionState("disconnected");
-        setConnectionMessage("Realtime disconnected");
+        setConnectionMessage("Live updates reconnecting…");
+        scheduleReconnect();
       });
 
       socket.on("socket:error", (payload: { message?: string }) => {
         setConnectionState("error");
-        setConnectionMessage(payload.message ?? "Socket error");
+        setConnectionMessage(payload.message ?? "Live updates reconnecting…");
+        scheduleReconnect();
       });
 
-      socket.on("connect_error", () => {
+      socket.on("connect_error", async () => {
+        if (!retriedCsrf && !cancelled) {
+          retriedCsrf = true;
+          await ensureSession();
+          const newToken = getCsrfCookieToken();
+          if (newToken) {
+            socket!.auth = { token: newToken };
+            socket!.connect();
+            return;
+          }
+        }
         setConnectionState("error");
-        setConnectionMessage("Reconnecting…");
+        setConnectionMessage("");
+        scheduleReconnect();
       });
     }
 
@@ -209,14 +305,18 @@ export function RealtimeAuctionPanel({ auctionId, initialAuction, initialBids, i
       cancelled = true;
       socket?.emit("auction:leave", { auctionId });
       socket?.disconnect();
+      if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
     };
   }, [auctionId, hasSession]);
 
   const connectionUi = useMemo(() => {
     if (connectionState === "connected") {
-      return { icon: <Wifi size={14} />, label: connectionMessage, color: "var(--color-success)" };
+      return { icon: <Wifi size={14} />, label: "Live", color: "var(--color-success)" };
     }
-    return { icon: <WifiOff size={14} />, label: "", color: "var(--app-muted)" };
+    if (connectionState === "error") {
+      return { icon: <WifiOff size={14} />, label: "Live updates reconnecting…", color: "var(--app-muted)" };
+    }
+    return { icon: <WifiOff size={14} />, label: "Connecting…", color: "var(--app-muted)" };
   }, [connectionMessage, connectionState]);
 
 function startSubmit(event: FormEvent<HTMLFormElement>) {
@@ -230,6 +330,12 @@ function openBidFromInput() {
   const amount = parseBidInput(bidInput);
   if (amount === null || amount <= 0) {
     setFormError("Enter a valid bid amount.");
+    return;
+  }
+
+  const maxAmount = parseBidInput(maxBidInput);
+  if (maxBidInput && maxAmount !== null && maxAmount < amount) {
+    setFormError("Max auto-bid must be at least your bid amount.");
     return;
   }
 
@@ -257,12 +363,9 @@ async function confirmPlaceBid() {
   await placeBidAmount(pendingAmount, false);
 }
 
-async function quickBid() {
-  const amount = minimumAllowedBid;
-  await placeBidAmount(amount, true);
-}
-
 async function placeBidAmount(amount: number, skipDialog: boolean) {
+  await ensureCsrfCookie();
+
   if (!hasStoredSession()) {
     setFormError("Please sign in to place a bid.");
     setConfirmOpen(false);
@@ -281,6 +384,7 @@ async function placeBidAmount(amount: number, skipDialog: boolean) {
     const payload = await placeBid({
       auctionId,
       amount,
+      maxAmount: parseBidInput(maxBidInput) ?? undefined,
       accessToken: "",
     });
 
@@ -302,21 +406,23 @@ async function placeBidAmount(amount: number, skipDialog: boolean) {
     }
     if (!skipDialog) setConfirmOpen(false);
   } catch (error) {
-    if (error instanceof ApiRequestError) {
-      const maybeData = error.data as { minimumAllowedBid?: number } | undefined;
-      if (typeof maybeData?.minimumAllowedBid === "number") {
-        setBidInput(String(maybeData.minimumAllowedBid));
-        const message = `${error.message}. Minimum allowed is ${formatCurrency(maybeData.minimumAllowedBid)}.`;
-        setFormError(message);
-        toast.error(message);
-      } else if (error.statusCode === 409) {
-        setFormError("");
-        toast.info(error.message);
+      if (error instanceof ApiRequestError) {
+        const maybeData = error.data as { minimumAllowedBid?: number } | undefined;
+        if (typeof maybeData?.minimumAllowedBid === "number") {
+          setBidInput(String(maybeData.minimumAllowedBid));
+          const message = `${error.message}. Minimum allowed is ${formatCurrency(maybeData.minimumAllowedBid)}.`;
+          setFormError(message);
+          toast.error(message);
+        } else if (error.statusCode === 409) {
+          setFormError("");
+          toast.info(error.message === "You’re already winning. Increase your max auto-bid if you want us to keep bidding higher for you."
+            ? "You’re already winning. Increase your max auto-bid if you want us to keep bidding higher for you."
+            : error.message);
+        } else {
+          setFormError("");
+          toast.error(error.message);
+        }
       } else {
-        setFormError("");
-        toast.error(error.message);
-      }
-    } else {
       setFormError("");
       toast.error("Unable to place bid. Please try again.");
     }
@@ -458,43 +564,81 @@ async function placeBidAmount(amount: number, skipDialog: boolean) {
 
           <div className="mt-4 space-y-3 rounded-2xl bg-[var(--app-surface)] p-4 shadow-sm">
             <div className="flex items-center justify-between gap-3">
-              <button
-                type="button"
-                className="relative h-40 w-40 rounded-full bg-transparent transition-all hover:shadow-md disabled:opacity-60"
-                onClick={quickBid}
-                disabled={isSubmitting || isAuctionClosed || !hasSession}
-                aria-label="Quick bid"
-              >
-                <svg width="160" height="160" viewBox="0 0 160 160" className="absolute inset-0">
-                  <circle cx="80" cy="80" r="64" fill="none" stroke="var(--app-border)" strokeWidth="10" />
+              <div className="relative h-44 w-44 select-none">
+                <svg width="176" height="176" viewBox="0 0 176 176" className="absolute inset-0">
+                  <circle cx="88" cy="88" r="70" fill="none" stroke="var(--app-border)" strokeWidth="10" />
                   <circle
-                    cx="80"
-                    cy="80"
-                    r="64"
+                    cx="88"
+                    cy="88"
+                    r="70"
                     fill="none"
-                    stroke={ringColor(Math.min(bidProgress, 1))}
+                    stroke={timerArcColor(timerState(remainingSeconds, flashState), timeRatio)}
                     strokeWidth="10"
                     strokeLinecap="round"
-                    strokeDasharray={`${Math.max(Math.min(bidProgress, 1), 0.02) * 2 * Math.PI * 64} ${2 * Math.PI * 64}`}
-                    strokeDashoffset={2 * Math.PI * 64 * 0.25}
-                    transform="rotate(-90 80 80)"
+                    strokeDasharray={`${Math.max(timeRatio, 0.02) * 2 * Math.PI * 70} ${2 * Math.PI * 70}`}
+                    strokeDashoffset={2 * Math.PI * 70 * 0.25}
+                    transform="rotate(-90 88 88)"
                     style={{ transition: "stroke-dasharray 0.4s ease, stroke 0.4s ease" }}
                   />
                 </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
-                  <span className="text-[11px] uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>
-                    Current Bid
-                  </span>
-                  <span className="text-xl font-bold leading-tight" style={{ color: "var(--app-text)" }}>
-                    {formatCurrency(auction.currentPrice)}
-                  </span>
-                  {bidProgress > 1 ? (
-                    <span className="mt-1 text-[10px] font-semibold" style={{ color: "var(--color-danger)" }}>
-                      Over estimated
-                    </span>
-                  ) : null}
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-5">
+                  {(() => {
+                    const state = timerState(remainingSeconds, flashState);
+                    if (state === "ended") {
+                      return (
+                        <>
+                          <span className="text-sm font-semibold" style={{ color: "var(--app-text)" }}>
+                            Ended
+                          </span>
+                          <span className="text-[11px]" style={{ color: "var(--app-muted)" }}>
+                            Lot closed
+                          </span>
+                        </>
+                      );
+                    }
+                    if (state === "bonus") {
+                      return (
+                        <>
+                          <span className="text-sm font-semibold" style={{ color: "var(--color-success)" }}>
+                            Bonus Time!
+                          </span>
+                          <span className="text-[11px]" style={{ color: "var(--app-muted)" }}>
+                            +5 min added
+                          </span>
+                        </>
+                      );
+                    }
+                    if (state === "bid") {
+                      return (
+                        <>
+                          <span className="text-[11px] uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>
+                            Bid Placed
+                          </span>
+                        <span className="text-[15px] leading-none" style={{ color: "var(--app-text)", transform: "translateY(-3px)", display: "inline-block" }}>
+                          🇲🇼
+                        </span>
+                        <span className="text-[16px] font-bold leading-tight text-center" style={{ color: "var(--app-text)", lineHeight: 1.05, maxWidth: "120px", wordBreak: "break-word", marginTop: "2px" }}>
+                          {formatRingAmount(Math.floor(flashAmount ?? auction.currentPrice))}
+                        </span>
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        <span className="text-[15px] leading-none" style={{ color: "var(--app-text)", transform: "translateY(-3px)", display: "inline-block" }}>
+                          🇲🇼
+                        </span>
+                        <span className="text-[16px] font-bold leading-tight text-center" style={{ color: "var(--app-text)", lineHeight: 1.05, maxWidth: "120px", wordBreak: "break-word", marginTop: "2px" }}>
+                          {formatRingAmount(Math.floor(auction.currentPrice))}
+                        </span>
+                        <span className="text-[11px]" style={{ color: "var(--app-muted)" }}>
+                          Current Bid
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
-              </button>
+              </div>
               <div className="flex flex-col gap-2 text-sm">
                 <div className="flex items-center justify-between gap-2">
                   <span style={{ color: "var(--app-muted)" }}>Participants</span>
@@ -508,35 +652,8 @@ async function placeBidAmount(amount: number, skipDialog: boolean) {
                     {formatCurrency(minimumAllowedBid)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span style={{ color: "var(--app-muted)" }}>Est. value</span>
-                  <span className="font-semibold" style={{ color: "var(--app-text)" }}>
-                    {formatCurrency(estimatedValue)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span style={{ color: "var(--app-muted)" }}>Progress</span>
-                  <span className="font-semibold" style={{ color: ringColor(Math.min(bidProgress, 1)) }}>
-                    {Math.round(Math.min(bidProgress, 1) * 100)}%
-                  </span>
-                </div>
+                <BidProgressBar progress={Math.min(bidProgress, 1)} />
               </div>
-            </div>
-            <div className="flex items-center gap-2 text-sm" style={{ color: "var(--app-text)" }}>
-              <Clock3 size={14} />
-              <span>{formatCountdown(remainingSeconds)}</span>
-            </div>
-            <div className="flex items-center gap-2 text-sm" style={{ color: connectionUi.color }}>
-              {connectionUi.icon}
-              <span>{connectionUi.label}</span>
-            </div>
-            <div className="flex items-center gap-2 text-sm" style={{ color: "var(--app-muted)" }}>
-              <Activity size={14} />
-              <span>{participantCount} bidders participating</span>
-            </div>
-            <div className="flex items-center gap-2 text-sm" style={{ color: "var(--app-muted)" }}>
-              <Loader2 size={14} className="animate-spin" />
-              <span>{bids.length} bid events loaded</span>
             </div>
             {galleryImages.length > 0 ? (
               <div className="pt-1">
@@ -586,9 +703,30 @@ async function placeBidAmount(amount: number, skipDialog: boolean) {
               aria-invalid={Boolean(formError)}
               disabled={isSubmitting || isAuctionClosed}
             />
-            <p className="text-xs" style={{ color: "var(--app-muted)" }}>
-              Minimum allowed: {formatCurrency(minimumAllowedBid)}
-            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <p className="text-xs" style={{ color: "var(--app-muted)" }}>
+                  Minimum allowed: {formatCurrency(minimumAllowedBid)}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium" style={{ color: "var(--app-text)" }}>
+                  Max auto-bid (optional)
+                </label>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  value={maxBidInput}
+                  onChange={(event) => setMaxBidInput(event.target.value)}
+                  placeholder="Enter max auto-bid"
+                  aria-invalid={Boolean(formError)}
+                  disabled={isSubmitting || isAuctionClosed}
+                />
+                <p className="mt-1 text-[11px]" style={{ color: "var(--app-muted)" }}>
+                  We’ll auto-bid up to this amount if you’re outbid.
+                </p>
+              </div>
+            </div>
             {!hasSession ? (
               <p className="rounded-md border px-3 py-2 text-xs" style={{ borderColor: "var(--color-warning)", color: "var(--color-warning)", background: "var(--color-warning-muted)" }}>
                 Sign in to enable real-time updates and place bids.
@@ -599,6 +737,24 @@ async function placeBidAmount(amount: number, skipDialog: boolean) {
                 {formError}
               </p>
             ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: "var(--app-muted)" }}>
+              <span className="flex items-center gap-1">
+                <Clock3 size={12} />
+                <span>{formatCountdown(remainingSeconds)}</span>
+              </span>
+              <span className="flex items-center gap-1" style={{ color: connectionUi.color }}>
+                {connectionUi.icon}
+                <span>{connectionUi.label}</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <Activity size={12} />
+                <span>{participantCount} bidders</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <Loader2 size={12} className="animate-spin" />
+                <span>{bids.length} bids</span>
+              </span>
+            </div>
             <Button type="submit" size="lg" disabled={isSubmitting || isAuctionClosed} className="w-full">
               {isSubmitting ? (
                 <>

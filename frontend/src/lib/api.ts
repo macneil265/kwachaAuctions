@@ -1,21 +1,21 @@
 import type { Auction, Bid, PaginatedResponse } from "@/types/auction";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 type NextRequestInit = RequestInit & { next?: { revalidate?: number } };
 
-type ApiOk<T> = {
+export type ApiOk<T> = {
   status: "ok";
   data: T;
   message?: string;
 };
 
-type ApiError = {
+export type ApiError = {
   status: "error";
   message: string;
   data?: unknown;
 };
 
-type ApiFetchInit = RequestInit & {
+export type ApiFetchInit = RequestInit & {
   skipAuthRefresh?: boolean;
 };
 const CSRF_COOKIE_NAME = "kwacha_csrf_token";
@@ -62,9 +62,18 @@ export function getCsrfCookieToken(): string | null {
   return readCookie(CSRF_COOKIE_NAME);
 }
 
-async function fetchWithSession(input: string, init?: ApiFetchInit): Promise<Response> {
+export async function fetchWithSession(input: string, init?: ApiFetchInit): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const headers = new Headers(init?.headers ?? {});
+
+  if (typeof window !== "undefined") {
+    const impersonationToken = window.localStorage.getItem("kwacha_impersonation_token");
+    const path = window.location?.pathname ?? "";
+    const isAdminPath = path.startsWith("/admin") || path.startsWith("/dashboard/admin");
+    if (impersonationToken && !isAdminPath) {
+      headers.set("Authorization", `Bearer ${impersonationToken}`);
+    }
+  }
 
   if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
     const csrfToken = await ensureCsrfCookie();
@@ -113,7 +122,18 @@ async function apiGet<T>(path: string, init?: NextRequestInit): Promise<T> {
     },
   });
 
-  const payload = (await response.json()) as ApiOk<T> | ApiError;
+  if (response.status === 204) {
+    // Allow callers to treat 204 as "no data" without throwing due to JSON parsing.
+    return undefined as T;
+  }
+
+  let payload: ApiOk<T> | ApiError;
+
+  try {
+    payload = (await response.json()) as ApiOk<T> | ApiError;
+  } catch {
+    throw new ApiRequestError("Invalid response from server", response.status);
+  }
 
   if (!response.ok || payload.status === "error") {
     const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Request failed";
@@ -193,6 +213,10 @@ export interface AdminUserItem {
   roles: string[];
   isVerified: boolean;
   isBanned: boolean;
+  banReason?: string | null;
+  isSuspended?: boolean;
+  suspendedUntil?: string | null;
+  suspensionReason?: string | null;
   createdAt: string | null;
   authProviders: OAuthProvider[];
 }
@@ -240,6 +264,315 @@ export interface AdminAnalyticsOverview {
   };
 }
 
+export async function fetchAdminPendingAuctions(): Promise<Auction[]> {
+  const data = await apiGet<{ items: Auction[] }>("/admin/auctions/pending", { cache: "no-store" });
+  return data.items;
+}
+
+export interface AdminAuctionListParams {
+  page?: number;
+  limit?: number;
+  status?: string;
+  query?: string;
+}
+
+export async function fetchAdminAuctions(params: AdminAuctionListParams = {}) {
+  const search = new URLSearchParams();
+  if (params.page) search.set("page", String(params.page));
+  if (params.limit) search.set("limit", String(params.limit));
+  if (params.status && params.status !== "all") search.set("status", params.status);
+  if (params.query) search.set("q", params.query);
+
+  return apiGet<PaginatedResponse<Auction>>(`/admin/auctions?${search.toString()}`, {
+    cache: "no-store",
+  });
+}
+
+export async function extendAdminAuction(id: string, minutes: number): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/extend`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ minutes }),
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Extend failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export async function cancelAdminAuction(id: string, reason: string): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/cancel`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Cancel failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export async function fetchAdminAuctionBids(id: string) {
+  const data = await apiGet<{ bids: Array<{ id: string; amount: number; isProxyBid: boolean; isWinningBid: boolean; placedAt: string | null; bidder: { id: string; email?: string | null; name?: string | null } }> }>(
+    `/admin/auctions/${id}/bids`,
+    { cache: "no-store" },
+  );
+  return data.bids;
+}
+
+export async function exportAdminAuctionsCsv(params: { status?: string; q?: string; limit?: number } = {}): Promise<Blob> {
+  const search = new URLSearchParams();
+  if (params.status) search.set("status", params.status);
+  if (params.q) search.set("q", params.q);
+  if (params.limit) search.set("limit", String(params.limit));
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/export?${search.toString()}`, {
+    method: "GET",
+  });
+  if (!response.ok) {
+    throw new ApiRequestError("Export failed", response.status);
+  }
+  return response.blob();
+}
+
+export async function overrideAdminReserveDecision(id: string, reason?: string): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/override-reserve`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Override failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export type AdminErrorEvent = {
+  id: string;
+  timestamp: string;
+  message: string;
+  context?: Record<string, unknown>;
+};
+
+export async function fetchAdminErrors(limit = 20): Promise<AdminErrorEvent[]> {
+  const data = await apiGet<{ items: AdminErrorEvent[] }>(`/admin/errors?limit=${limit}`, { cache: "no-store" });
+  return data.items;
+}
+
+export type AdminRevenueOverview = {
+  range: { from: string | null; to: string | null };
+  totals: { gross: number; net: number; gmv: number };
+  byType: Array<{ type: string; gross: number; net: number; count: number }>;
+  byCategory: Array<{ category: string; gross: number; count: number }>;
+  daily: Array<{ date: string; gross: number; net: number }>;
+};
+
+export async function getAdminRevenueOverview(params: { from?: string; to?: string } = {}): Promise<AdminRevenueOverview> {
+  const search = new URLSearchParams();
+  if (params.from) search.set("from", params.from);
+  if (params.to) search.set("to", params.to);
+  return apiGet<AdminRevenueOverview>(`/admin/finance/revenue?${search.toString()}`, { cache: "no-store" });
+}
+
+export async function fetchAdminTransactions(params: {
+  page?: number;
+  limit?: number;
+  status?: string;
+  type?: string;
+  q?: string;
+  from?: string;
+  to?: string;
+}) {
+  const search = new URLSearchParams();
+  if (params.page) search.set("page", String(params.page));
+  if (params.limit) search.set("limit", String(params.limit));
+  if (params.status) search.set("status", params.status);
+  if (params.type) search.set("type", params.type);
+  if (params.q) search.set("q", params.q);
+  if (params.from) search.set("from", params.from);
+  if (params.to) search.set("to", params.to);
+  return apiGet<{ items: Array<any>; pagination: PaginatedResponse<any>["pagination"] }>(`/admin/finance/transactions?${search.toString()}`, { cache: "no-store" });
+}
+
+export async function fetchAdminEscrowRecords(params: { page?: number; limit?: number; status?: string }) {
+  const search = new URLSearchParams();
+  if (params.page) search.set("page", String(params.page));
+  if (params.limit) search.set("limit", String(params.limit));
+  if (params.status) search.set("status", params.status);
+  return apiGet<{ items: Array<any>; pagination: PaginatedResponse<any>["pagination"] }>(`/admin/finance/escrow?${search.toString()}`, { cache: "no-store" });
+}
+
+export async function fetchAdminPayouts(params: { page?: number; limit?: number; status?: string; q?: string; from?: string; to?: string }) {
+  const search = new URLSearchParams();
+  if (params.page) search.set("page", String(params.page));
+  if (params.limit) search.set("limit", String(params.limit));
+  if (params.status) search.set("status", params.status);
+  if (params.q) search.set("q", params.q);
+  if (params.from) search.set("from", params.from);
+  if (params.to) search.set("to", params.to);
+  return apiGet<{ items: Array<any>; pagination: PaginatedResponse<any>["pagination"] }>(`/admin/finance/payouts?${search.toString()}`, { cache: "no-store" });
+}
+
+export async function triggerAdminPayout(id: string) {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/finance/payouts/${id}/trigger`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Trigger failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data;
+}
+
+export async function releaseAdminEscrow(id: string, reason?: string) {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/finance/escrow/${id}/release`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Release failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data;
+}
+
+export async function refundAdminTransaction(id: string, reason: string, amount?: number) {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/finance/transactions/${id}/refund`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason, amount }),
+  });
+  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Refund failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data;
+}
+
+export async function exportAdminTransactionsCsv(params: { status?: string; type?: string; q?: string; from?: string; to?: string } = {}): Promise<Blob> {
+  const search = new URLSearchParams();
+  if (params.status) search.set("status", params.status);
+  if (params.type) search.set("type", params.type);
+  if (params.q) search.set("q", params.q);
+  if (params.from) search.set("from", params.from);
+  if (params.to) search.set("to", params.to);
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/finance/export?${search.toString()}`, { method: "GET" });
+  if (!response.ok) {
+    throw new ApiRequestError("Export failed", response.status);
+  }
+  return response.blob();
+}
+
+export async function approveAdminAuction(id: string): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/approve`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Approve failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export async function rejectAdminAuction(id: string, reason: string): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/reject`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Reject failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export async function editAdminAuction(id: string, input: Partial<{
+  title: string;
+  description: string;
+  category: string;
+  images: string[];
+  startingPrice: number;
+  currentPrice: number;
+  reservePrice: number | null;
+  buyItNowPrice: number | null;
+  minBidIncrement: number;
+  endTime: string;
+}>): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/edit`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Edit failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export async function flagAdminAuction(id: string, input: { flagged: boolean; reason?: string; freezeBidding?: boolean }): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${id}/flag`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Flag update failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data.auction;
+}
+
+export type AdminActivityEventType =
+  | "bid"
+  | "listing"
+  | "payment"
+  | "dispute"
+  | "user"
+  | "system"
+  | "payout"
+  | "notification";
+
+export interface AdminActivityEvent {
+  id: string;
+  type: AdminActivityEventType;
+  message: string;
+  timestamp: string;
+  actor?: string | null;
+  auctionId?: string | null;
+  amount?: number | null;
+  currency?: string | null;
+}
+
+export interface AdminOverviewResponse {
+  metrics: {
+    liveAuctions: number;
+    bidsToday: number;
+    revenueToday: number;
+    revenueYesterday: number;
+    newUsers: number;
+    pendingApprovals: number;
+    openDisputes: number;
+  };
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
+  return apiGet<AdminOverviewResponse>("/admin/overview", { cache: "no-store" });
+}
+
+export async function fetchAdminActivityFeed(limit = 40): Promise<AdminActivityEvent[]> {
+  const data = await apiGet<{ events: AdminActivityEvent[] }>(`/admin/activity?limit=${limit}`, {
+    cache: "no-store",
+  });
+  return data.events;
+}
+
 export async function loginUser(params: { email: string; password: string }): Promise<AuthPayload> {
   const response = await fetchWithSession(`${API_BASE_URL}/auth/login`, {
     method: "POST",
@@ -253,6 +586,26 @@ export async function loginUser(params: { email: string; password: string }): Pr
   const payload = (await response.json()) as ApiOk<AuthPayload> | ApiError;
   if (!response.ok || payload.status === "error") {
     const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Login failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data;
+}
+
+export async function adminLoginUser(params: { email: string; password: string }): Promise<AuthPayload> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auth/admin/login`, {
+    method: "POST",
+    skipAuthRefresh: true,
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(params),
+  });
+
+  const payload = (await response.json()) as ApiOk<AuthPayload> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Admin login failed";
     const errorData = payload.status === "error" ? payload.data : undefined;
     throw new ApiRequestError(errorMessage, response.status, errorData);
   }
@@ -302,7 +655,14 @@ export async function listAuthProviders(): Promise<AuthProviderInfo[]> {
   return data.providers;
 }
 
-export async function createProviderLinkIntent(params: { provider: OAuthProvider; accessToken: string }): Promise<{ provider: OAuthProvider; authorizationUrl: string | null }> {
+export async function fetchCurrentUser(): Promise<AuthPayload> {
+  const data = await apiGet<AuthPayload>("/auth/me", {
+    cache: "no-store",
+  });
+  return data;
+}
+
+export async function createProviderLinkIntent(params: { provider: OAuthProvider }): Promise<{ provider: OAuthProvider; authorizationUrl: string | null }> {
   const response = await fetchWithSession(`${API_BASE_URL}/auth/providers/${params.provider}/link`, {
     method: "POST",
     headers: {
@@ -395,7 +755,7 @@ export async function completeProfile(params: { role: "buyer" | "seller" }): Pro
   return payload.data;
 }
 
-export async function listPendingAdminAuctions(params: { accessToken: string }): Promise<AdminPendingAuction[]> {
+export async function listPendingAdminAuctions(): Promise<AdminPendingAuction[]> {
   const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/pending`, {
     headers: {
       "Content-Type": "application/json",
@@ -413,7 +773,7 @@ export async function listPendingAdminAuctions(params: { accessToken: string }):
   return payload.data.items;
 }
 
-export async function approvePendingAuction(params: { id: string; accessToken: string }): Promise<void> {
+export async function approvePendingAuction(params: { id: string }): Promise<void> {
   const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${params.id}/approve`, {
     method: "PATCH",
     headers: {
@@ -428,7 +788,7 @@ export async function approvePendingAuction(params: { id: string; accessToken: s
   }
 }
 
-export async function rejectPendingAuction(params: { id: string; reason: string; accessToken: string }): Promise<void> {
+export async function rejectPendingAuction(params: { id: string; reason: string }): Promise<void> {
   const response = await fetchWithSession(`${API_BASE_URL}/admin/auctions/${params.id}/reject`, {
     method: "PATCH",
     headers: {
@@ -444,12 +804,20 @@ export async function rejectPendingAuction(params: { id: string; reason: string;
   }
 }
 
-export async function listAdminUsers(params: { accessToken: string; page?: number; limit?: number; role?: "buyer" | "seller" | "admin"; search?: string }): Promise<AdminUsersResponse> {
+export async function listAdminUsers(params: {
+  accessToken: string;
+  page?: number;
+  limit?: number;
+  role?: "buyer" | "seller" | "admin";
+  search?: string;
+  suspended?: boolean;
+}): Promise<AdminUsersResponse> {
   const query = new URLSearchParams();
   if (params.page) query.set("page", String(params.page));
   if (params.limit) query.set("limit", String(params.limit));
   if (params.role) query.set("role", params.role);
   if (params.search) query.set("search", params.search);
+  if (typeof params.suspended === "boolean") query.set("suspended", params.suspended ? "true" : "false");
   const suffix = query.toString() ? `?${query.toString()}` : "";
 
   const response = await fetchWithSession(`${API_BASE_URL}/admin/users${suffix}`, {
@@ -538,13 +906,13 @@ export async function unlinkProvider(params: { provider: OAuthProvider; accessTo
   }
 }
 
-export async function placeBid(params: { auctionId: string; amount: number; accessToken: string }): Promise<PlaceBidResponse> {
+export async function placeBid(params: { auctionId: string; amount: number; maxAmount?: number; accessToken: string }): Promise<PlaceBidResponse> {
   const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.auctionId}/bids`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ amount: params.amount }),
+    body: JSON.stringify({ amount: params.amount, ...(params.maxAmount ? { maxAmount: params.maxAmount } : {}) }),
   });
 
   const payload = (await response.json()) as ApiOk<PlaceBidResponse> | ApiError;

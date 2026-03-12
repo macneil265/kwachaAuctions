@@ -155,6 +155,12 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Hide site chrome on admin auth */
+body.admin-auth-page header,
+body.admin-auth-page footer {
+  display: none !important;
+}
+
 /* Tailwind v4 theme declarations (replacement for most tailwind.config theme values). */
 @theme {
   --font-sans: var(--font-dm-sans), "Helvetica Neue", Arial, sans-serif;
@@ -211,15 +217,6 @@
   animation: accordion-up 0.2s ease-out;
 }
 
-@keyframes toast-progress-bar {
-  from {
-    background-size: 100% 3px;
-  }
-  to {
-    background-size: 0% 3px;
-  }
-}
-
 * {
   box-sizing: border-box;
 }
@@ -231,6 +228,36 @@ body {
   font-family: var(--font-sans), "Helvetica Neue", Arial, sans-serif;
   background: var(--bg-base);
   color: var(--text-primary);
+}
+
+.impersonation-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--app-border);
+  background: var(--app-subtle);
+  color: var(--app-text);
+  font-size: 13px;
+}
+
+.impersonation-banner__label {
+  font-weight: 600;
+}
+
+.impersonation-banner__button {
+  border: 1px solid var(--app-border-strong);
+  background: var(--app-bg);
+  color: var(--app-text);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.impersonation-banner__button:hover {
+  border-color: var(--app-border-strong);
 }
 
 .font-display {
@@ -267,31 +294,6 @@ body {
   background:
     radial-gradient(900px 380px at 22% 28%, rgba(37, 99, 235, 0.24), transparent 62%),
     radial-gradient(780px 320px at 82% 18%, rgba(234, 179, 8, 0.1), transparent 58%);
-}
-
-[data-sonner-toaster] {
-  --normal-bg: var(--bg-elevated);
-  --normal-border: var(--border-strong);
-  --normal-text: var(--text-primary);
-}
-
-[data-sonner-toaster] [data-description] {
-  color: var(--text-secondary);
-}
-
-[data-sonner-toaster] .sonner-premium-toast {
-  position: relative;
-  overflow: hidden;
-  background-image: linear-gradient(to right, var(--toast-progress-color, var(--color-brand-primary)), var(--toast-progress-color, var(--color-brand-primary)));
-  background-repeat: no-repeat;
-  background-position: left bottom;
-  background-size: 100% 3px;
-  animation: toast-progress-bar 5s linear forwards;
-}
-
-[data-sonner-toaster] [data-sonner-toast][data-mounted="false"],
-[data-sonner-toaster] [data-sonner-toast][data-removed="true"] {
-  animation: none;
 }
 
 a {

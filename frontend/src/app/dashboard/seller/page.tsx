@@ -2,6 +2,14 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  flexRender,
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, createAuction, type CreateAuctionInput, getAuctions, uploadListingImages } from "@/lib/api";
@@ -45,6 +53,7 @@ export default function SellerDashboardPage() {
   const [listings, setListings] = useState<Auction[]>([]);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<ListingStatusFilter>("all");
+  const [sorting, setSorting] = useState<SortingState>([]);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -100,6 +109,58 @@ export default function SellerDashboardPage() {
       return source.includes(q);
     });
   }, [listings, search, status]);
+
+  const tableColumns = useMemo<ColumnDef<Auction>[]>(
+    () => [
+      {
+        header: "Listing",
+        accessorKey: "title",
+        cell: ({ row }) => (
+          <div>
+            <div className="font-medium">{row.original.title}</div>
+            <div className="text-xs" style={{ color: "var(--app-muted)" }}>
+              {row.original.category}
+            </div>
+          </div>
+        ),
+      },
+      {
+        header: "Status",
+        accessorKey: "status",
+        cell: ({ row }) => row.original.status ?? "-",
+      },
+      {
+        header: "Current Price",
+        accessorKey: "currentPrice",
+        cell: ({ row }) => formatCurrency(row.original.currentPrice),
+      },
+      {
+        header: "Ends",
+        accessorKey: "endTime",
+        cell: ({ row }) => formatDate(row.original.endTime),
+      },
+      {
+        header: "Actions",
+        id: "actions",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Link href={`/auctions/${row.original.id}`} className="underline" style={{ color: "var(--app-text)" }}>
+            View
+          </Link>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const listingsTable = useReactTable({
+    data: filtered,
+    columns: tableColumns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
 
   const stats = useMemo(() => {
     const total = listings.length;
@@ -459,47 +520,36 @@ export default function SellerDashboardPage() {
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead style={{ background: "var(--app-subtle)" }}>
-                  <tr>
-                    <th className="px-5 py-3 text-left font-medium" style={{ color: "var(--app-text)" }}>
-                      Listing
-                    </th>
-                    <th className="px-5 py-3 text-left font-medium" style={{ color: "var(--app-text)" }}>
-                      Status
-                    </th>
-                    <th className="px-5 py-3 text-left font-medium" style={{ color: "var(--app-text)" }}>
-                      Current Price
-                    </th>
-                    <th className="px-5 py-3 text-left font-medium" style={{ color: "var(--app-text)" }}>
-                      Ends
-                    </th>
-                    <th className="px-5 py-3 text-left font-medium" style={{ color: "var(--app-text)" }}>
-                      Actions
-                    </th>
-                  </tr>
+                  {listingsTable.getHeaderGroups().map((headerGroup) => (
+                    <tr key={headerGroup.id}>
+                      {headerGroup.headers.map((header) => {
+                        const canSort = header.column.getCanSort();
+                        const sortState = header.column.getIsSorted();
+                        return (
+                          <th
+                            key={header.id}
+                            className="px-5 py-3 text-left font-medium"
+                            style={{ color: "var(--app-text)", cursor: canSort ? "pointer" : "default" }}
+                            onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                              {sortState ? <span>{sortState === "asc" ? "↑" : "↓"}</span> : null}
+                            </span>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  ))}
                 </thead>
                 <tbody>
-                  {filtered.map((item) => (
-                    <tr key={item.id} className="border-t" style={{ borderColor: "var(--app-border)" }}>
-                      <td className="px-5 py-3" style={{ color: "var(--app-text)" }}>
-                        <div className="font-medium">{item.title}</div>
-                        <div className="text-xs" style={{ color: "var(--app-muted)" }}>
-                          {item.category}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3" style={{ color: "var(--app-text)" }}>
-                        {item.status ?? "-"}
-                      </td>
-                      <td className="px-5 py-3" style={{ color: "var(--app-text)" }}>
-                        {formatCurrency(item.currentPrice)}
-                      </td>
-                      <td className="px-5 py-3" style={{ color: "var(--app-text)" }}>
-                        {formatDate(item.endTime)}
-                      </td>
-                      <td className="px-5 py-3">
-                        <Link href={`/auctions/${item.id}`} className="underline" style={{ color: "var(--app-text)" }}>
-                          View
-                        </Link>
-                      </td>
+                  {listingsTable.getRowModel().rows.map((row) => (
+                    <tr key={row.id} className="border-t" style={{ borderColor: "var(--app-border)" }}>
+                      {row.getVisibleCells().map((cell) => (
+                        <td key={cell.id} className="px-5 py-3" style={{ color: "var(--app-text)" }}>
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>

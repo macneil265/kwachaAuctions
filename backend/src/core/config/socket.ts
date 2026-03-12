@@ -8,6 +8,8 @@ import { verifyAccessToken } from "../utils/auth";
 
 let io: SocketIOServer | null = null;
 const auctionRoomSchema = z.object({ auctionId: z.string().uuid() });
+const ADMIN_ROOM = "admin";
+const USER_ROOM_PREFIX = "user";
 const ACCESS_COOKIE_NAME = "kwacha_access_token";
 const CSRF_COOKIE_NAME = "kwacha_csrf_token";
 const FRONTEND_ORIGIN = new URL(env.FRONTEND_URL).origin;
@@ -65,7 +67,8 @@ export function initSocket(server: HttpServer): SocketIOServer {
         return;
       }
 
-      socket.data.user = { id: String(userRecord.id), email: String(userRecord.email) };
+      const roles = Array.isArray(userRecord.roles) ? userRecord.roles.map((role) => String(role)) : [];
+      socket.data.user = { id: String(userRecord.id), email: String(userRecord.email), roles };
       next();
     } catch {
       next(new Error("Unauthorized: invalid socket token"));
@@ -74,6 +77,14 @@ export function initSocket(server: HttpServer): SocketIOServer {
 
   io.on("connection", (socket) => {
     logger.info("[socket] client connected", { socketId: socket.id, userId: socket.data.user?.id });
+
+    const roles = Array.isArray(socket.data.user?.roles) ? socket.data.user.roles : [];
+    if (roles.includes("admin")) {
+      socket.join(getAdminRoom());
+    }
+    if (socket.data.user?.id) {
+      socket.join(getUserRoom(socket.data.user.id));
+    }
 
     socket.on("auction:join", (payload: unknown) => {
       const parsed = auctionRoomSchema.safeParse(payload);
@@ -125,6 +136,14 @@ export function getSocketStats(): { connectedClients: number } {
 
 export function getAuctionRoom(auctionId: string): string {
   return `auction:${auctionId}`;
+}
+
+export function getAdminRoom(): string {
+  return ADMIN_ROOM;
+}
+
+export function getUserRoom(userId: string): string {
+  return `${USER_ROOM_PREFIX}:${userId}`;
 }
 
 function extractBearerToken(authorization?: string | string[]): string | null {

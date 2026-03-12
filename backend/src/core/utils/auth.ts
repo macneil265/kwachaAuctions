@@ -17,6 +17,8 @@ export function verifyPassword(password: string, passwordHash: string): Promise<
 export interface AccessTokenPayload {
   sub: string;
   email: string;
+  impersonatedBy?: string;
+  readOnly?: boolean;
 }
 
 function getJwtSecret(): string {
@@ -41,11 +43,17 @@ export function signAccessToken(payload: AccessTokenPayload): string {
   return jwt.sign(payload, getJwtSecret() as jwt.Secret, options);
 }
 
+export function signImpersonationToken(payload: AccessTokenPayload, expiresIn: jwt.SignOptions["expiresIn"] = "15m"): string {
+  return jwt.sign(payload, getJwtSecret() as jwt.Secret, { expiresIn });
+}
+
 export function verifyAccessToken(token: string): AccessTokenPayload {
   const decoded = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
   return {
     sub: String(decoded.sub),
     email: String(decoded.email),
+    impersonatedBy: decoded.impersonatedBy ? String(decoded.impersonatedBy) : undefined,
+    readOnly: Boolean(decoded.readOnly),
   };
 }
 

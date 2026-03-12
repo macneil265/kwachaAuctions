@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { hasStoredSession } from "@/lib/auth-storage";
-import { ensureCsrfCookie, getCsrfCookieToken } from "@/lib/api";
+import { ensureCsrfCookie, getCsrfCookieToken, getAuctionById } from "@/lib/api";
 import type { Auction } from "@/types/auction";
 
 const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL ?? "http://localhost:4000";
@@ -11,6 +11,7 @@ const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL ?? "http://localhost:4000"
 export function useLiveAuctions(initialItems: Auction[]): Auction[] {
   const [items, setItems] = useState<Auction[]>(initialItems);
   const [hasSession, setHasSession] = useState<boolean>(false);
+  const [isPolling, setIsPolling] = useState<boolean>(false);
 
   const auctionIds = useMemo(
     () => items.filter((item) => item.status === "active").map((item) => item.id),
@@ -28,8 +29,33 @@ export function useLiveAuctions(initialItems: Auction[]): Auction[] {
 
   useEffect(() => {
     if (!hasSession || auctionIds.length === 0) {
-      return;
+      // Fallback polling for guests
+      setIsPolling(true);
+      let cancelled = false;
+      const interval = window.setInterval(async () => {
+        try {
+          const refreshed = await Promise.all(
+            auctionIds.map((id) => getAuctionById(id).catch(() => null)),
+          );
+          if (cancelled) return;
+          setItems((current) =>
+            current.map((item) => {
+              const updated = refreshed.find((a) => a?.id === item.id);
+              return updated ? { ...item, ...updated } : item;
+            }),
+          );
+        } catch {
+          /* ignore */
+        }
+      }, 4000);
+
+      return () => {
+        cancelled = true;
+        window.clearInterval(interval);
+        setIsPolling(false);
+      };
     }
+    setIsPolling(false);
 
     let socket: Socket | null = null;
     let cancelled = false;

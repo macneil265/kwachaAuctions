@@ -1,0 +1,481 @@
+# Functional Spec & Backlog (Seller / Buyer / Super Admin)
+
+This document has **two parts**:
+
+1. **Full functional specification** you defined (Seller, Buyer, Super Admin) so agents always see the original intent.
+2. A **backlog view** that maps that spec to the current codebase: what is ✅ implemented, 🟨 partial, and ❌ missing.
+
+---
+
+## 1. Full Functional Specification (source of truth)
+
+### Seller
+
+The seller's entire job is to list items, manage their auctions, and get paid.
+
+**Dashboard Overview**
+
+Their homepage shows at a glance: total active listings, total earnings this month, pending payouts, and any listings awaiting admin approval. A quick-action button to create a new listing is always visible.
+
+**Listing Management**
+
+- Create a new listing — multi-step form (category → details → photos → pricing → pay listing fee)
+- Edit a draft listing before it goes to review
+- View all listings grouped by status — draft, pending review, approved, active, ended, completed, cancelled
+- Delete a draft listing
+- Relist an item after it expires or reserve was not met
+- View how many bids each listing has received and who the current highest bidder is (anonymised — country only, not name)
+
+**Auction Controls**
+
+- Set starting price, reserve price (hidden from buyers), Buy It Now price, and auction duration
+- Cancel an active auction (with penalty rules applied — cannot cancel if bids exist without admin approval)
+- Choose what to do when reserve is not met — accept the highest bid, relist, or cancel (48-hour decision window)
+
+**Financial**
+
+- View earnings history — completed sales, commission deducted, platform fees, net payout
+- View pending escrow balances — money held waiting for buyer confirmation
+- Request payout to mobile money / bank account
+- View payout history — amount, date, status
+- See exactly how commission was calculated on each sale
+
+**Buyer Communication**
+
+- Access the in-platform chat for each completed transaction (unlocked after payment enters escrow)
+- Arrange handover details with the buyer
+- Mark item as "Ready for Collection / Delivery"
+
+**Dispute Handling**
+
+- View disputes raised against their listings
+- Submit evidence — photos, messages, documents
+- Respond to dispute claims
+- See dispute resolution outcome
+
+**Notifications**
+
+- New bid placed on their listing
+- Listing approved or rejected by admin (with reason if rejected)
+- Auction ended — winner confirmed
+- Payment received into escrow
+- Buyer confirmed receipt — payout released
+- Dispute opened against them
+- Reserve not met — decision required
+
+**Profile & Settings**
+
+- Edit profile — name, contact, location
+- Upload ID for seller verification (optional tier)
+- Change password
+- Notification preferences — email, SMS, push
+- Subscription plan — view current plan, upgrade to Pro or Business
+- View listing fee discounts based on their plan
+
+---
+
+### Buyer
+
+The buyer's job is to find items, bid, win, pay, and receive.
+
+**Dashboard Overview**
+
+Homepage shows: active bids with current status (winning vs outbid), auctions ending soon that they are watching, won auctions awaiting payment, and recent purchase history.
+
+**Browsing & Discovery**
+
+- Browse all active auctions — filter by category, price range, location, ending soon, newly listed
+- Search by keyword
+- View auction detail page — full item description, photos, condition, location, seller info
+- View current bid, bid history (anonymised), bid count, time remaining, reserve met status
+- Add to watchlist — get notified when ending soon
+
+**Bidding**
+
+- Place a standard bid — must meet minimum increment above current bid
+- Set a proxy/max bid — system auto-bids up to their maximum without revealing the amount
+- Buy It Now — instant purchase at the set price
+- View their own bid history on each auction
+- See real time feedback — "You are winning" / "You have been outbid" via Socket.io
+- Receive outbid notifications immediately — email, SMS, push
+
+**Winning & Payment**
+
+- View won auctions in a dedicated "Won" section
+- See full payment breakdown — winning bid + 3% PayChangu processing fee, clearly itemised
+- Pay via PayChangu — redirected to payment page, funds go to escrow
+- View escrow status — "Payment Held Safely"
+- 72-hour payment window — penalties apply if not paid
+
+**Post-Purchase**
+
+- Access buyer-seller chat — unlocked after payment enters escrow
+- Coordinate collection or delivery with seller
+- Confirm Receipt — releases escrow funds to seller
+- Open a Dispute — if item not as described, not received, or damaged
+- View full transaction history with status tracker for each
+
+**Dispute**
+
+- Open a dispute within 48 hours of confirming receipt
+- Submit evidence — photos, description of issue
+- Track dispute status — open, under review, resolved
+- View admin resolution outcome
+
+**Watchlist**
+
+- Save auctions to watchlist
+- Get ending-soon alerts (1 hour before, 15 minutes before)
+- Quick-bid directly from watchlist view
+
+**Notifications**
+
+- Outbid alert — immediately when someone bids higher
+- Ending soon — auctions on watchlist
+- Auction won — you are the winner
+- Payment reminder — 24 hours and 4 hours before deadline
+- Escrow confirmation — your payment is held safely
+- Seller confirmed ready for handover
+- Dispute update — new response, resolved
+
+**Profile & Settings**
+
+- Edit profile — name, contact, delivery address
+- Change password
+- Notification preferences — email, SMS, push
+- View bid limits (if any applied by admin)
+- View account standing — warnings, strikes, ban history
+
+---
+
+### Super Admin
+
+The admin does not buy or sell. They operate the entire platform — they are the control room.
+
+**Dashboard Overview**
+
+The admin homepage is a real-time operations centre showing: total auctions live right now, total bids placed today, revenue today vs yesterday, new user registrations, pending approval queue count, open disputes count, and a live activity feed showing every significant event on the platform as it happens — new bid, new registration, payment received, dispute opened.
+
+**Auction Management**
+
+- View all auctions across all statuses — filterable, sortable, searchable data table
+- Approve a pending listing — goes live immediately
+- Reject a listing — must provide reason, seller is notified
+- Edit any listing — correct errors, update photos, adjust details
+- Force-cancel any active auction — with reason logged
+- Force-extend an auction — add time manually
+- Override reserve decision — if seller is unresponsive in 48-hour window
+- View full bid history on any auction — all bidders, all amounts, timestamps
+- Flag an auction for investigation — freezes bidding
+
+**User Management**
+
+- View all users — filter by role (buyer/seller), status (active/suspended/banned), registration date
+- View full profile of any user — all their auctions, bids, transactions, messages, disputes
+- Verify a seller — mark as verified, adds badge to their listings
+- Warn a user — logged warning with reason
+- Suspend a user — temporary, set duration and reason
+- Ban a user permanently — with reason, user notified
+- Lift a suspension or ban
+- Reset a user's bid limit
+- Impersonate / view-as — see the platform from that user's perspective (read-only)
+- Export user list — CSV
+
+**Financial & Revenue**
+
+- Revenue dashboard — total revenue, broken down by stream (listing fees, commissions, processing fees), by date range, by category
+- Line chart — revenue over time (daily, weekly, monthly)
+- Bar chart — revenue by category
+- View all transactions — filterable table, every payment on the platform
+- View all escrow records — held funds, released funds, disputed funds
+- View all payouts — pending, completed, failed
+- Manually trigger a payout — if system fails
+- Manually release escrow — in exceptional circumstances with audit log
+- Refund a transaction — partial or full, logged with reason
+- Export financial report — CSV, date range selectable
+- View platform-wide statistics — gross merchandise value (total value of all items sold)
+
+**Dispute Resolution Centre**
+
+- View all open disputes — sorted by age, highest priority first
+- Open a dispute case — view full detail: buyer claim, seller response, transaction history, chat logs, photos submitted
+- Add admin notes to a case
+- Request more information from buyer or seller
+- Rule in favour of buyer — refund from escrow, item returned, strike against seller
+- Rule in favour of seller — release escrow to seller, close dispute
+- Partial resolution — split escrow
+- Escalate a dispute — flag for legal/external review
+- Close a dispute — mark resolved with outcome logged
+- View dispute history — all resolved cases with outcomes
+
+**Platform Configuration**
+
+- Commission rates — set per subscription plan (Free 8%, Pro 6%, Business 4%)
+- Listing fees — set per category
+- Minimum bid increment — set globally or per category
+- Anti-sniping window — set extension trigger time and extension duration
+- Payment deadline — hours buyer has to pay after winning
+- Reserve decision window — hours seller has to decide when reserve not met
+- Escrow release window — hours after confirm receipt before payout
+- Dispute window — hours buyer has to open dispute after confirming receipt
+- Maintenance mode — toggle entire site offline with custom message
+- Auction duration options — set which durations sellers can choose (1, 3, 5, 7 days)
+
+**Subscription Management**
+
+- View all active subscriptions — plan, user, billing date, status
+- Cancel a subscription manually
+- Issue a free subscription — grant Pro or Business to a user for a set period
+- View subscription revenue — MRR (monthly recurring revenue) chart
+- Configure plan features and limits
+
+**Notifications & Announcements**
+
+- Send a platform-wide announcement — appears as notification to all users
+- Send targeted notification — to a specific user or group (all sellers, all buyers)
+- View notification delivery log — sent, delivered, failed
+- Configure automated notification triggers — which events send which notifications
+
+**Content Moderation**
+
+- Review flagged listings — reported by users or auto-flagged
+- Remove prohibited items
+- View report history — who reported what and when
+- Configure prohibited keywords — auto-flag listings containing them
+
+**Analytics & Reporting**
+
+- Auction performance — average bids per auction, average final price vs estimated value, sell-through rate (percentage of auctions that result in a sale)
+- Category performance — which categories generate most revenue, most bids, most disputes
+- User growth — new registrations over time, buyer vs seller breakdown
+- Seller leaderboard — top sellers by volume and revenue
+- Buyer activity — most active bidders
+- Geographic distribution — where are your users located (Malawi regions)
+- Conversion funnel — listings created → approved → bids placed → completed sale
+- Export any report as CSV
+
+**System & Audit Log**
+
+- View full audit log — every admin action logged with timestamp, admin ID, and what changed
+- View system health — API response times, Socket.io connections, Redis status, error rate
+- View recent errors — failed payments, failed notifications, failed bid placements
+- Manage admin accounts — create new admin, set permissions, deactivate
+
+**Summary Table**
+
+| Function                | Seller          | Buyer          | Admin        |
+|-------------------------|-----------------|----------------|--------------|
+| Create listings         | ✅              | ❌             | ✅ override  |
+| Bid on auctions         | ❌              | ✅             | ❌           |
+| Approve listings        | ❌              | ❌             | ✅           |
+| Manage escrow           | View only       | Confirm receipt| Full control |
+| Resolve disputes        | Respond only    | Open + respond | Full resolution |
+| Platform config         | ❌              | ❌             | ✅           |
+| Revenue reports         | Own earnings    | Own purchases  | All platform |
+| User management         | ❌              | ❌             | Full control |
+| Chat                    | Post-escrow     | Post-escrow    | Read access  |
+| Notifications           | Receive         | Receive        | Send + receive |
+
+---
+
+## 2. Functionality Backlog (what’s left vs codebase)
+
+This section is the **source of truth for “what’s left”** to implement from the spec above.
+
+Legend:
+- **✅ Implemented**: exists in repo (page and/or API) and is usable end-to-end.
+- **🟨 Partial**: some pieces exist, but the workflow is incomplete or missing critical steps.
+- **❌ Missing**: not found in current repo routes/APIs.
+
+Notes:
+- Frontend routes are under `frontend/src/app/**`.
+- Backend routes are under `backend/src/modules/**`.
+- Admin UI routes are under `frontend/src/app/admin/dashboard/**`.
+
+---
+
+## Seller
+
+### Dashboard overview
+- ✅ **Seller dashboard page**: `frontend/src/app/dashboard/seller/page.tsx`
+- 🟨 **Earnings this month / pending payouts / escrow balances**
+  - Current seller dashboard shows listing counts + listings table; financial widgets are not present.
+  - **Needed**: seller earnings endpoints + UI tiles + tables.
+
+### Listing management
+- ✅ **Create listing (basic)**:
+  - Public sell page: `frontend/src/app/sell/page.tsx`
+  - Seller dashboard quick-create: `frontend/src/app/dashboard/seller/page.tsx`
+  - API: `POST /api/v1/auctions` (`backend/src/modules/auctions/auctions.routes.ts`)
+- 🟨 **Multi-step listing flow (category → details → photos → pricing → pay listing fee)**
+  - Current UI is single-form; no listing-fee payment step.
+- 🟨 **Draft listings** (create draft, edit draft, delete draft)
+  - Prisma has `auction_status.draft`, but create flow sets `pending_review` immediately.
+  - **Needed**: draft endpoints + UI for draft lifecycle.
+- 🟨 **Listing statuses grouped view** (draft/pending/approved/active/ended/completed/cancelled)
+  - Seller dashboard filters exist but do not cover all statuses in the spec.
+- ❌ **Relist item** (expired / reserve not met)
+- 🟨 **Bid insights per listing** (bid count exists; highest bidder anonymised “country only” missing)
+  - Bid alias exists (`Bidder-XXXXXX`), but location-based anonymisation is not implemented.
+
+### Auction controls
+- ✅ **Pricing inputs in listing create** (starting/reserve/buy-it-now/min increment/duration via end time)
+- ❌ **Seller cancel active auction with penalty rules**
+  - **Needed**: seller cancel endpoint with rules (no cancel after bids unless admin approval).
+- 🟨 **Reserve-not-met decision window (48h)**:
+  - Status enum supports `reserve_not_met`, but the seller decision workflow isn’t implemented end-to-end.
+  - **Needed**: seller action endpoint + timers + notifications + fallback behavior.
+
+### Financial (seller)
+- ❌ **Earnings history / commission breakdown / escrow balances**
+- ❌ **Request payout** (mobile money/bank)
+- ❌ **Payout history**
+
+### Buyer communication (post-escrow)
+- ❌ **Transaction chat unlock + handover coordination**
+- ❌ **Mark item “Ready for collection/delivery”**
+
+### Disputes (seller)
+- 🟨 **See disputes against listings**
+  - Admin disputes exist; seller views/actions not found.
+- ❌ **Submit evidence / respond / view outcome** (seller-side UI)
+
+### Notifications (seller)
+- 🟨 **Core notification events exist platform-wide**, but seller-specific inbox/preferences UX not confirmed.
+- ❌ **Notification preferences UI** (email/SMS/push)
+
+### Profile & settings (seller)
+- ❌ **Profile editor (name/contact/location)**
+- ❌ **Upload ID for verification**
+- ❌ **Change password UI**
+- ❌ **Subscription plan UI** (view/upgrade + listing fee discounts)
+
+---
+
+## Buyer
+
+### Dashboard overview
+- ❌ **Buyer dashboard route** (no `frontend/src/app/dashboard/buyer/*` found)
+- ❌ **Active bids / watching / won awaiting payment / purchase history views**
+
+### Browsing & discovery
+- ✅ **Browse auctions**: `frontend/src/app/auctions/page.tsx` (filters/search client-side)
+- ✅ **Auction detail**: `frontend/src/app/auctions/[id]/page.tsx`
+- 🟨 **Filters** (category/status exist; price range, location, ending soon, newly listed are not implemented as first-class controls)
+- ✅ **Bid history anonymised**: API returns `bidderAlias` (`backend/src/modules/auctions/auctions.controller.ts`)
+- 🟨 **Reserve met status in UI**
+  - API exposes `reservePrice` and `currentPrice`, but UI indicator is not guaranteed everywhere.
+
+### Watchlist
+- ❌ **Watchlist UI** (no routes/components found)
+- ❌ **Ending-soon alerts** (1h, 15m) tied to watchlist
+- ❌ **Quick-bid from watchlist**
+
+### Bidding
+- ✅ **Standard bid + proxy bid**: `POST /api/v1/auctions/:id/bids`
+- 🟨 **Buy It Now**
+  - Backend model supports `buyItNowPrice` and bids have `is_buy_it_now`, but no explicit UI/API flow confirmed.
+- ✅ **Real-time bid updates**: Socket emits `bid:placed` (`backend/src/modules/auctions/auctions.controller.ts`)
+- 🟨 **Buyer-facing “winning/outbid” UX**
+  - Real-time mechanics exist; dedicated buyer dashboard/status indicators are missing.
+
+### Winning & payment / escrow
+- ❌ **Won auctions section**
+- ❌ **Payment breakdown + PayChangu checkout**
+- ❌ **72h payment window and reminders**
+- ❌ **Escrow status tracking UI**
+
+### Post-purchase
+- ❌ **Chat unlocked after escrow**
+- ❌ **Confirm receipt flow**
+- ❌ **Open dispute flow (within window)**
+- ❌ **Transaction history with status tracker**
+
+### Profile & settings (buyer)
+- ❌ **Profile editor**
+- ❌ **Change password UI**
+- ❌ **Notification preferences UI**
+- ❌ **Bid limits / account standing screens**
+
+---
+
+## Super Admin (Control Room)
+
+### Dashboard overview
+- ✅ **Operations dashboard**: `frontend/src/app/admin/dashboard/page.tsx`
+- ✅ **Overview API**: `backend/src/modules/admin/admin.overview.routes.ts`
+- ✅ **Live activity feed**: `backend/src/modules/admin/admin.activity.routes.ts` + UI feed on dashboard
+- ✅ **Charts & metrics**: Recharts panels on dashboard
+
+### Auction management
+- ✅ **Auctions table + filters/search + drawer tools**: `frontend/src/app/admin/dashboard/auctions/page.tsx`
+- ✅ **Approve/reject + reason**: admin auctions API/UI
+- ✅ **Edit listing (incl images) / extend / cancel**: in auctions drawer
+- ✅ **Flag/freeze bidding**: in auctions drawer; bidding checks `metadata.adminFreezeBidding`
+- ✅ **Bid history**: admin UI loads bids; backend endpoint exists
+- 🟨 **Override reserve decision (seller unresponsive in 48h)**
+  - Not found as a dedicated admin action; needs explicit rule and audit event.
+
+### User management
+- ✅ **Users table + filters + moderation actions**: `frontend/src/app/admin/dashboard/users/page.tsx`
+- ✅ **Verify / warn / suspend (duration+reason) / ban / unban / reset bid limit**
+- 🟨 **Full user profile view** (auctions, bids, transactions, messages, disputes)
+  - Current UI shows a summary; full cross-object profile page is not implemented.
+- ❌ **Impersonate / view-as (read-only)**
+- ❌ **Export users CSV**
+
+### Financial & revenue
+- ✅ **Finance UI** (revenue charts, transactions/escrow/payouts tables, export CSV, actions):
+  - `frontend/src/app/admin/dashboard/escrow-payments/page.tsx`
+- ✅ **Finance API**:
+  - `backend/src/modules/admin/admin.finance.routes.ts`
+  - Includes `/overview`, `/revenue`, `/transactions`, `/escrow`, `/payouts`, `/export`, plus refund/release/trigger actions.
+- 🟨 **Manual actions realism**
+  - Current `triggerPayout` is a simplified DB status update; integrate with real payout provider when ready.
+
+### Dispute resolution centre
+- ✅ **Disputes page exists**: `frontend/src/app/admin/dashboard/disputes/page.tsx`
+- ✅ **Disputes API exists**: `backend/src/modules/admin/admin.disputes.routes.ts`
+- 🟨 **Full “case view”** (chat logs, attachments, timeline) + structured outcomes
+
+### Platform configuration
+- ✅ **Config UI exists**: `frontend/src/app/admin/dashboard/config/page.tsx`
+- ✅ **Config API exists**: `backend/src/modules/admin/admin.config.routes.ts`
+- 🟨 **Per-plan commission + subscription-linked config**
+  - Subscription models exist; ensure config maps to plans as per spec.
+
+### Notifications & announcements
+- ✅ **Notifications UI exists**: `frontend/src/app/admin/dashboard/notifications/page.tsx`
+- ✅ **Notifications API exists**: `backend/src/modules/admin/admin.notifications.routes.ts`
+- 🟨 **Automated trigger configuration**
+
+### Analytics & reporting (advanced)
+- 🟨 **Overview only**: `GET /admin/analytics/overview` + UI `frontend/src/app/admin/dashboard/analytics/page.tsx`
+- ❌ **Advanced analytics endpoints + pages**
+  - Auction performance: time series + funnel + top auctions
+  - Category performance: revenue/bids/disputes by category
+  - User growth: registrations over time, buyer vs seller
+  - Leaderboards: top sellers, top buyers
+  - Conversion funnel + CSV export per report
+  - **Planned routes** (suggested):
+    - `GET /api/v1/admin/analytics/auctions`
+    - `GET /api/v1/admin/analytics/categories`
+    - `GET /api/v1/admin/analytics/users`
+    - `GET /api/v1/admin/analytics/leaderboards`
+    - UI: `/admin/dashboard/analytics/*`
+
+### System & audit log
+- ✅ **System health UI**: `frontend/src/app/admin/dashboard/system/page.tsx`
+- ✅ **Audit log UI**: `frontend/src/app/admin/dashboard/system/audit/page.tsx`
+- ✅ **Errors API exists**: `backend/src/modules/admin/admin.errors.routes.ts` (ensure UI surfaces it)
+- 🟨 **Recent errors UI** (if not already surfaced in System pages)
+- ❌ **Manage admin accounts** (create/deactivate/permissions UI + API)
+
+---
+
+## Cross-cutting backlog (affects all roles)
+
+- ❌ **Buyer-facing dashboards + post-purchase flows** (largest remaining surface area)
+- 🟨 **SEO polish**: metadata exists for `/auctions`, `/auctions/[id]`, `/sell`, `/auth`, and `robots.ts`; add per-page metadata for remaining public pages as they’re added.
+- 🟨 **Consistency**: migrate remaining admin pages to React Query (disputes, notifications, config, system) for unified caching/refetch patterns.
+

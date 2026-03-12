@@ -1,7 +1,10 @@
 "use client";
 
+import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, createAuction, type CreateAuctionInput, uploadListingImages } from "@/lib/api";
@@ -30,20 +33,37 @@ function toPositiveInt(value: string): number | undefined {
   return Math.floor(n);
 }
 
+const sellSchema = z.object({
+  title: z.string().trim().min(4, "Title must be at least 4 characters."),
+  description: z.string().trim().min(20, "Description must be at least 20 characters."),
+  category: z.custom<CreateAuctionInput["category"]>(),
+  startingPrice: z.string().trim().min(1, "Starting price is required."),
+  reservePrice: z.string().trim().optional(),
+  buyItNowPrice: z.string().trim().optional(),
+  minBidIncrement: z.string().trim().optional(),
+  endTime: z.string().trim().min(1, "End time is required."),
+});
+
+type SellFormValues = z.infer<typeof sellSchema>;
+
 export default function SellPage() {
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [category, setCategory] = useState<CreateAuctionInput["category"]>("general");
-  const [startingPrice, setStartingPrice] = useState("");
-  const [reservePrice, setReservePrice] = useState("");
-  const [buyItNowPrice, setBuyItNowPrice] = useState("");
-  const [minBidIncrement, setMinBidIncrement] = useState("5000");
-  const [endTime, setEndTime] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors },
+  } = useForm<SellFormValues>({
+    resolver: zodResolver(sellSchema),
+    defaultValues: {
+      category: "general",
+      minBidIncrement: "5000",
+    },
+  });
 
   const user = useMemo(() => getStoredUser(), []);
   const roles = user?.roles ?? [];
@@ -79,8 +99,7 @@ export default function SellPage() {
     setImages((prev) => prev.filter((_, idx) => idx !== index));
   }
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function onSubmit(values: SellFormValues) {
     setError("");
     setSuccess("");
 
@@ -94,13 +113,13 @@ export default function SellPage() {
       return;
     }
 
-    const parsedStart = toPositiveInt(startingPrice);
+    const parsedStart = toPositiveInt(values.startingPrice);
     if (!parsedStart) {
       setError("Starting price must be a positive number.");
       return;
     }
 
-    const isoEndTime = toIsoFromLocal(endTime);
+    const isoEndTime = toIsoFromLocal(values.endTime);
     if (!isoEndTime) {
       setError("Select a valid end date and time.");
       return;
@@ -112,29 +131,31 @@ export default function SellPage() {
     }
 
     const input: CreateAuctionInput = {
-      title: title.trim(),
-      description: description.trim(),
-      category,
+      title: values.title.trim(),
+      description: values.description.trim(),
+      category: values.category as CreateAuctionInput["category"],
       images,
       startingPrice: parsedStart,
       endTime: isoEndTime,
-      reservePrice: toPositiveInt(reservePrice),
-      buyItNowPrice: toPositiveInt(buyItNowPrice),
-      minBidIncrement: toPositiveInt(minBidIncrement),
+      reservePrice: toPositiveInt(values.reservePrice ?? ""),
+      buyItNowPrice: toPositiveInt(values.buyItNowPrice ?? ""),
+      minBidIncrement: toPositiveInt(values.minBidIncrement ?? ""),
     };
 
     setLoading(true);
     try {
       const auction = await createAuction({ input, accessToken: "" });
       setSuccess(`Listing created. Auction ID: ${auction.id}`);
-      setTitle("");
-      setDescription("");
-      setCategory("general");
-      setStartingPrice("");
-      setReservePrice("");
-      setBuyItNowPrice("");
-      setMinBidIncrement("5000");
-      setEndTime("");
+      reset({
+        title: "",
+        description: "",
+        category: "general",
+        startingPrice: "",
+        reservePrice: "",
+        buyItNowPrice: "",
+        minBidIncrement: "5000",
+        endTime: "",
+      });
       setImages([]);
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -167,13 +188,18 @@ export default function SellPage() {
           </p>
         ) : null}
 
-        <form className="mt-5 space-y-4" onSubmit={onSubmit}>
+        <form className="mt-5 space-y-4" onSubmit={handleSubmit(onSubmit)}>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="md:col-span-2">
               <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
                 Title
               </label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Toyota Axio 2010" required />
+              <Input {...register("title")} placeholder="Toyota Axio 2010" />
+              {errors.title ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                  {errors.title.message}
+                </p>
+              ) : null}
             </div>
 
             <div className="md:col-span-2">
@@ -181,12 +207,15 @@ export default function SellPage() {
                 Description
               </label>
               <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                {...register("description")}
                 className="min-h-28 w-full rounded-md border px-3 py-2 text-sm outline-none"
                 style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
-                required
               />
+              {errors.description ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                  {errors.description.message}
+                </p>
+              ) : null}
             </div>
 
             <div>
@@ -194,8 +223,7 @@ export default function SellPage() {
                 Category
               </label>
               <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as CreateAuctionInput["category"])}
+                {...register("category")}
                 className="h-9 w-full rounded-md border px-3 text-sm outline-none"
                 style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
               >
@@ -211,35 +239,45 @@ export default function SellPage() {
               <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
                 End Time
               </label>
-              <Input type="datetime-local" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
+              <Input type="datetime-local" {...register("endTime")} />
+              {errors.endTime ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                  {errors.endTime.message}
+                </p>
+              ) : null}
             </div>
 
             <div>
               <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
                 Starting Price
               </label>
-              <Input inputMode="numeric" value={startingPrice} onChange={(e) => setStartingPrice(e.target.value)} placeholder="4500000" required />
+              <Input inputMode="numeric" {...register("startingPrice")} placeholder="4500000" />
+              {errors.startingPrice ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--color-danger)" }}>
+                  {errors.startingPrice.message}
+                </p>
+              ) : null}
             </div>
 
             <div>
               <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
                 Minimum Increment
               </label>
-              <Input inputMode="numeric" value={minBidIncrement} onChange={(e) => setMinBidIncrement(e.target.value)} placeholder="5000" />
+              <Input inputMode="numeric" {...register("minBidIncrement")} placeholder="5000" />
             </div>
 
             <div>
               <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
                 Reserve Price (optional)
               </label>
-              <Input inputMode="numeric" value={reservePrice} onChange={(e) => setReservePrice(e.target.value)} placeholder="5000000" />
+              <Input inputMode="numeric" {...register("reservePrice")} placeholder="5000000" />
             </div>
 
             <div>
               <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
                 Buy It Now Price (optional)
               </label>
-              <Input inputMode="numeric" value={buyItNowPrice} onChange={(e) => setBuyItNowPrice(e.target.value)} placeholder="6200000" />
+              <Input inputMode="numeric" {...register("buyItNowPrice")} placeholder="6200000" />
             </div>
           </div>
 

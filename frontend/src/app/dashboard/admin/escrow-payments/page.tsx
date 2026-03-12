@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  flexRender,
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/react-table";
 import { ApiRequestError, getAdminFinanceOverview, type AdminFinanceOverview } from "@/lib/api";
 import { hasStoredSession } from "@/lib/auth-storage";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -9,6 +17,9 @@ export default function AdminEscrowPaymentsPage() {
   const [data, setData] = useState<AdminFinanceOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
+
+  type RecentTransaction = AdminFinanceOverview["recentTransactions"][number];
 
   useEffect(() => {
     async function load() {
@@ -31,6 +42,46 @@ export default function AdminEscrowPaymentsPage() {
     }
     load();
   }, []);
+
+  const columns = useMemo<ColumnDef<RecentTransaction>[]>(
+    () => [
+      {
+        header: "Type",
+        accessorKey: "type",
+        cell: ({ row }) => row.original.type,
+      },
+      {
+        header: "Status",
+        accessorKey: "status",
+        cell: ({ row }) => row.original.status ?? "-",
+      },
+      {
+        header: "Gross",
+        accessorKey: "grossAmount",
+        cell: ({ row }) => formatCurrency(row.original.grossAmount),
+      },
+      {
+        header: "Net",
+        accessorKey: "netAmount",
+        cell: ({ row }) => formatCurrency(row.original.netAmount),
+      },
+      {
+        header: "Created",
+        accessorKey: "createdAt",
+        cell: ({ row }) => formatDate(row.original.createdAt),
+      },
+    ],
+    [],
+  );
+
+  const table = useReactTable({
+    data: data?.recentTransactions ?? [],
+    columns,
+    state: { sorting },
+    onSortingChange: setSorting,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
 
   return (
     <div className="space-y-4">
@@ -62,32 +113,36 @@ export default function AdminEscrowPaymentsPage() {
             <div className="mt-3 overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead>
-                  <tr style={{ color: "var(--app-muted)" }}>
-                    <th className="py-1 pr-3 font-medium">Type</th>
-                    <th className="py-1 pr-3 font-medium">Status</th>
-                    <th className="py-1 pr-3 font-medium">Gross</th>
-                    <th className="py-1 pr-3 font-medium">Net</th>
-                    <th className="py-1 pr-3 font-medium">Created</th>
-                  </tr>
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <tr key={headerGroup.id} style={{ color: "var(--app-muted)" }}>
+                      {headerGroup.headers.map((header) => {
+                        const canSort = header.column.getCanSort();
+                        const sortState = header.column.getIsSorted();
+                        return (
+                          <th
+                            key={header.id}
+                            className="py-1 pr-3 font-medium"
+                            onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
+                            style={{ cursor: canSort ? "pointer" : "default" }}
+                          >
+                            <span className="inline-flex items-center gap-2">
+                              {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                              {sortState ? <span>{sortState === "asc" ? "↑" : "↓"}</span> : null}
+                            </span>
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  ))}
                 </thead>
                 <tbody>
-                  {data.recentTransactions.map((tx) => (
-                    <tr key={tx.id} className="border-t" style={{ borderColor: "var(--app-border-subtle)" }}>
-                      <td className="py-2 pr-3" style={{ color: "var(--app-text)" }}>
-                        {tx.type}
-                      </td>
-                      <td className="py-2 pr-3" style={{ color: "var(--app-muted)" }}>
-                        {tx.status ?? "-"}
-                      </td>
-                      <td className="py-2 pr-3" style={{ color: "var(--app-text)" }}>
-                        {formatCurrency(tx.grossAmount)}
-                      </td>
-                      <td className="py-2 pr-3" style={{ color: "var(--app-text)" }}>
-                        {formatCurrency(tx.netAmount)}
-                      </td>
-                      <td className="py-2 pr-3" style={{ color: "var(--app-muted)" }}>
-                        {formatDate(tx.createdAt)}
-                      </td>
+                  {table.getRowModel().rows.map((row) => (
+                    <tr key={row.id} className="border-t" style={{ borderColor: "var(--app-border-subtle)" }}>
+                      {row.getVisibleCells().map((cell) => (
+                        <td key={cell.id} className="py-2 pr-3" style={{ color: "var(--app-text)" }}>
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      ))}
                     </tr>
                   ))}
                 </tbody>

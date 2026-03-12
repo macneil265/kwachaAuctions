@@ -45,9 +45,19 @@ async function bootstrap() {
     }
 
     if (isResendConfigured()) {
-      await pingResend();
-      startupStatus.resend = "OK";
-      logger.info("[startup] Resend connected");
+      try {
+        await pingResend();
+        startupStatus.resend = "OK";
+        logger.info("[startup] Resend connected");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        if (env.NODE_ENV === "production") {
+          throw error;
+        }
+
+        logger.warn(`[startup] Resend check failed in ${env.NODE_ENV}; continuing without email delivery: ${message}`);
+      }
     } else {
       logger.warn("[startup] Resend skipped (missing RESEND_API_KEY / EMAIL_FROM)");
     }
