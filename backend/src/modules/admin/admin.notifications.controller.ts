@@ -119,4 +119,25 @@ export async function sendTargetedNotification(req: Request, res: Response): Pro
   }
 }
 
+const markReadSchema = z.object({ id: z.string().uuid() });
+
+export async function markNotificationRead(req: Request, res: Response): Promise<void> {
+  const parsed = markReadSchema.safeParse(req.params);
+  if (!parsed.success) {
+    res.status(400).json({ status: "error", message: "Invalid notification ID", issues: parsed.error.flatten() });
+    return;
+  }
+
+  try {
+    await prisma.notifications.update({
+      where: { id: parsed.data.id },
+      data: { is_read: true },
+    });
+    res.json({ status: "ok", message: "Marked as read" });
+  } catch (error) {
+    logger.error("Admin mark notification read failed", error, { route: "/api/v1/admin/notifications/:id/read" });
+    res.status(500).json({ status: "error", message: "Failed to mark notification" });
+  }
+}
+
 // emitAdminNotifications moved to notifications service

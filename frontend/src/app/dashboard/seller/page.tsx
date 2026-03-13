@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -12,12 +12,39 @@ import {
 } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ApiRequestError, createAuction, type CreateAuctionInput, getAuctions, uploadListingImages } from "@/lib/api";
+import {
+  ApiRequestError,
+  createAuction,
+  decideReserve,
+  deleteAuction,
+  getAuctions,
+  relistAuction,
+  submitAuctionDraft,
+  type CreateAuctionInput,
+  type UpdateAuctionInput,
+  updateAuction,
+  uploadListingImages,
+} from "@/lib/api";
 import { getStoredUser, hasStoredSession } from "@/lib/auth-storage";
 import { formatCurrency, formatDate } from "@/lib/format";
-import type { Auction } from "@/types/auction";
+import type { Auction, AuctionStatus } from "@/types/auction";
+import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
+import {
+  fetchSellerFinance,
+  fetchSellerOverview,
+  fetchSellerProfile,
+  requestSellerPayout,
+  updateSellerProfile,
+  type NotificationPrefs,
+  type SellerFinance,
+  type SellerOverview,
+  type SellerPayoutRequestInput,
+  type SellerProfile,
+  type SellerProfileUpdatePayload,
+} from "@/lib/api-seller";
+import "./seller-dashboard.css";
 
-type ListingStatusFilter = "all" | "active" | "pending_review" | "ended" | "rejected";
+type ListingStatusFilter = "all" | AuctionStatus;
 
 const CATEGORY_OPTIONS: Array<{ value: CreateAuctionInput["category"]; label: string }> = [
   { value: "general", label: "General" },
@@ -27,6 +54,80 @@ const CATEGORY_OPTIONS: Array<{ value: CreateAuctionInput["category"]; label: st
   { value: "real_estate", label: "Real Estate" },
   { value: "art_collectibles", label: "Art & Collectibles" },
 ];
+
+const STATUS_DISPLAY_LABEL: Record<AuctionStatus, string> = {
+  draft: "Draft",
+  pending_review: "Pending review",
+  rejected: "Rejected",
+  scheduled: "Scheduled",
+  active: "Active",
+  ended: "Ended",
+  reserve_not_met: "Reserve not met",
+  awaiting_payment: "Awaiting payment",
+  escrow_held: "Escrow held",
+  arranging_handover: "Arranging handover",
+  completed: "Completed",
+  cancelled: "Cancelled",
+};
+
+const STATUS_CHIP_ORDER: ListingStatusFilter[] = [
+  "all",
+  "pending_review",
+  "active",
+  "awaiting_payment",
+  "reserve_not_met",
+  "escrow_held",
+  "arranging_handover",
+  "completed",
+  "ended",
+  "rejected",
+];
+
+const STATUS_SELECT_OPTIONS: Array<{ value: ListingStatusFilter; label: string }> = [
+  { value: "all", label: "All statuses" },
+  ...Object.keys(STATUS_DISPLAY_LABEL).map((key) => ({ value: key as AuctionStatus, label: STATUS_DISPLAY_LABEL[key as AuctionStatus] })),
+];
+
+const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  email: true,
+  sms: true,
+  push: true,
+  inApp: true,
+};
+
+type SellerProfileForm = {
+  name: string;
+  phone: string;
+  location: string;
+  bankName: string;
+  bankAccount: string;
+  mobileMoney: string;
+  idDocumentUrl: string;
+};
+
+const INITIAL_PROFILE_FORM: SellerProfileForm = {
+  name: "",
+  phone: "",
+  location: "",
+  bankName: "",
+  bankAccount: "",
+  mobileMoney: "",
+  idDocumentUrl: "",
+};
+
+function mergeNotificationPrefs(input?: NotificationPrefs): NotificationPrefs {
+  return {
+    email: input?.email ?? DEFAULT_NOTIFICATION_PREFS.email,
+    sms: input?.sms ?? DEFAULT_NOTIFICATION_PREFS.sms,
+    push: input?.push ?? DEFAULT_NOTIFICATION_PREFS.push,
+    inApp: input?.inApp ?? DEFAULT_NOTIFICATION_PREFS.inApp,
+  };
+}
+
+function normalizeStringInput(value: string): string | undefined {
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
 
 function normalize(value: string): string {
   return value.trim().toLowerCase();
@@ -46,13 +147,100 @@ function toPositiveInt(value: string): number | undefined {
   return Math.floor(n);
 }
 
+const WIZARD_STEPS = ["Category", "Details", "Photos", "Pricing", "Payment"] as const;
+type WizardAction = "draft" | "review";
+
+function toDateTimeLocal(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const iso = date.toISOString();
+  return iso.slice(0, 16);
+}
+
+type BadgeTone = "success" | "warning" | "muted";
+
+const TRANSACTION_TYPE_LABELS: Record<string, string> = {
+  listing_fee: "Listing fee",
+  winning_bid_payment: "Winning bid",
+  commission: "Commission",
+  seller_payout: "Seller payout",
+  subscription: "Subscription",
+  refund: "Refund",
+};
+
+const TRANSACTION_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
+  completed: { label: "Completed", tone: "success" },
+  pending: { label: "Pending", tone: "warning" },
+  failed: { label: "Failed", tone: "muted" },
+};
+
+const ESCROW_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
+  held: { label: "Held", tone: "warning" },
+  released: { label: "Released", tone: "success" },
+  disputed: { label: "Disputed", tone: "muted" },
+};
+
+function formatTransactionTypeLabel(type?: string | null): string {
+  if (!type) return "Unknown";
+  return TRANSACTION_TYPE_LABELS[type] ?? type.replace(/_/g, " ");
+}
+
+function getTransactionStatusMeta(status?: string | null) {
+  if (!status) {
+    return { label: "Unknown", tone: "muted" as BadgeTone };
+  }
+  return TRANSACTION_STATUS_META[status] ?? { label: status, tone: "muted" };
+}
+
+function getEscrowStatusMeta(status?: string | null) {
+  if (!status) {
+    return { label: "Unknown", tone: "muted" as BadgeTone };
+  }
+  return ESCROW_STATUS_META[status] ?? { label: status, tone: "muted" };
+}
+
+function formatShortId(value?: string | null): string {
+  if (!value) return "-";
+  return value.slice(-6).toUpperCase();
+}
+
+function getStatusLabel(value: ListingStatusFilter): string {
+  if (value === "all") return "All listings";
+  return STATUS_DISPLAY_LABEL[value as AuctionStatus] ?? value;
+}
+
+const PAYOUT_METHOD_LABELS: Record<"mobile_money" | "bank", string> = {
+  mobile_money: "Mobile money",
+  bank: "Bank transfer",
+};
+
+function formatCommissionRate(value?: number | string | null): string {
+  if (value === null || value === undefined) return "-";
+  const rate = typeof value === "string" ? Number(value) : value;
+  if (!Number.isFinite(rate)) return "-";
+  return `${rate.toFixed(2)}%`;
+}
+
+function calculateTotalFees(gross: number, net: number) {
+  const fees = gross - net;
+  return fees > 0 ? fees : 0;
+}
+
+function parsePayoutAmount(value: string): number | undefined {
+  if (!value.trim()) return undefined;
+  const parsed = Number(value.replace(/,/g, ""));
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return Math.floor(parsed);
+}
+
 export default function SellerDashboardPage() {
   const user = useMemo(() => getStoredUser(), []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [listings, setListings] = useState<Auction[]>([]);
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState<ListingStatusFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<ListingStatusFilter>("all");
   const [sorting, setSorting] = useState<SortingState>([]);
 
   const [title, setTitle] = useState("");
@@ -65,9 +253,32 @@ export default function SellerDashboardPage() {
   const [endTime, setEndTime] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [createLoading, setCreateLoading] = useState(false);
-  const [createError, setCreateError] = useState("");
-  const [createSuccess, setCreateSuccess] = useState("");
+  const [wizardStep, setWizardStep] = useState(0);
+  const [wizardError, setWizardError] = useState("");
+  const [wizardSuccess, setWizardSuccess] = useState("");
+  const [wizardActionLoading, setWizardActionLoading] = useState<WizardAction | null>(null);
+  const [editingDraftId, setEditingDraftId] = useState<string | null>(null);
+  const [mutatingAuctionId, setMutatingAuctionId] = useState<string | null>(null);
+  const [finance, setFinance] = useState<SellerFinance | null>(null);
+  const [financeLoading, setFinanceLoading] = useState(false);
+  const [financeError, setFinanceError] = useState<string | null>(null);
+  const [payoutAmount, setPayoutAmount] = useState("");
+  const [payoutMethod, setPayoutMethod] = useState<"mobile_money" | "bank">("mobile_money");
+  const [payoutDestination, setPayoutDestination] = useState("");
+  const [payoutLoading, setPayoutLoading] = useState(false);
+  const [payoutError, setPayoutError] = useState<string | null>(null);
+  const [payoutSuccess, setPayoutSuccess] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<SellerProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaveSuccess, setProfileSaveSuccess] = useState<string | null>(null);
+  const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
+  const [profileForm, setProfileForm] = useState<SellerProfileForm>(INITIAL_PROFILE_FORM);
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [idUploadLoading, setIdUploadLoading] = useState(false);
+  const [idUploadError, setIdUploadError] = useState<string | null>(null);
 
   const roles = user?.roles ?? [];
   const canManageListings = roles.includes("seller") || roles.includes("admin");
@@ -99,16 +310,75 @@ export default function SellerDashboardPage() {
     loadListings();
   }, [loadListings]);
 
+  const loadFinance = useCallback(async () => {
+    if (!user?.id) {
+      setFinance(null);
+      setFinanceError("Sign in to view finance history.");
+      return;
+    }
+
+    try {
+      setFinanceLoading(true);
+      setFinanceError(null);
+      const data = await fetchSellerFinance();
+      setFinance(data);
+    } catch (err) {
+      setFinance(null);
+      setFinanceError(err instanceof Error ? err.message : "Unable to load finance data.");
+    } finally {
+      setFinanceLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void loadFinance();
+  }, [loadFinance]);
+
+  const loadProfile = useCallback(async () => {
+    if (!user?.id) {
+      setProfile(null);
+      setProfileForm(INITIAL_PROFILE_FORM);
+      setNotificationPrefs(DEFAULT_NOTIFICATION_PREFS);
+      setProfileLoading(false);
+      return;
+    }
+
+    try {
+      setProfileLoading(true);
+      setProfileError(null);
+      const data = await fetchSellerProfile();
+      setProfile(data.profile);
+      setProfileForm({
+        name: data.user?.name ?? "",
+        phone: data.user?.phone ?? "",
+        location: data.profile?.location ?? "",
+        bankName: data.profile?.bankName ?? "",
+        bankAccount: data.profile?.bankAccount ?? "",
+        mobileMoney: data.profile?.mobileMoney ?? "",
+        idDocumentUrl: data.profile?.idDocumentUrl ?? "",
+      });
+      setNotificationPrefs(mergeNotificationPrefs(data.user?.notificationPrefs));
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Unable to load profile.");
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void loadProfile();
+  }, [loadProfile]);
+
   const filtered = useMemo(() => {
     const q = normalize(search);
     return listings.filter((item) => {
-      const matchesStatus = status === "all" ? true : item.status === status;
+      const matchesStatus = statusFilter === "all" ? true : item.status === statusFilter;
       if (!matchesStatus) return false;
       if (!q) return true;
       const source = `${item.title} ${item.description} ${item.category}`.toLowerCase();
       return source.includes(q);
     });
-  }, [listings, search, status]);
+  }, [listings, search, statusFilter]);
 
   const tableColumns = useMemo<ColumnDef<Auction>[]>(
     () => [
@@ -143,11 +413,48 @@ export default function SellerDashboardPage() {
         header: "Actions",
         id: "actions",
         enableSorting: false,
-        cell: ({ row }) => (
-          <Link href={`/auctions/${row.original.id}`} className="underline" style={{ color: "var(--app-text)" }}>
-            View
-          </Link>
-        ),
+        cell: ({ row }) => {
+          const auction = row.original;
+          const isDraft = auction.status === "draft" || auction.status === "rejected";
+          return (
+            <div className="seller-actions-cell">
+              <Link href={`/auctions/${auction.id}`} className="seller-actions-link">
+                View
+              </Link>
+              {isDraft ? (
+                <div className="seller-actions-group">
+                  <Button variant="ghost" size="xs" onClick={() => loadAuctionIntoWizard(auction)} disabled={mutatingAuctionId === auction.id}>
+                    Edit draft
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={() => handleSubmitDraft(auction)} disabled={mutatingAuctionId === auction.id}>
+                    Submit
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={() => handleDeleteDraft(auction)} disabled={mutatingAuctionId === auction.id}>
+                    Delete
+                  </Button>
+                </div>
+              ) : null}
+              {auction.status === "reserve_not_met" ? (
+                <div className="seller-actions-group seller-actions-group--reserve">
+                  <Button variant="outline" size="xs" onClick={() => handleReserveDecisionAction(auction, "accept")} disabled={mutatingAuctionId === auction.id}>
+                    Accept highest bid
+                  </Button>
+                  <Button variant="outline" size="xs" onClick={() => handleReserveDecisionAction(auction, "relist")} disabled={mutatingAuctionId === auction.id}>
+                    Relist
+                  </Button>
+                  <Button variant="outline" size="xs" onClick={() => handleReserveDecisionAction(auction, "cancel")} disabled={mutatingAuctionId === auction.id}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : null}
+              {(auction.status === "reserve_not_met" || auction.status === "ended") && (
+                <Button variant="ghost" size="xs" onClick={() => handleRelistAuction(auction)} disabled={mutatingAuctionId === auction.id}>
+                  Relist auction
+                </Button>
+              )}
+            </div>
+          );
+        },
       },
     ],
     [],
@@ -170,25 +477,74 @@ export default function SellerDashboardPage() {
     return { total, active, pending, ended };
   }, [listings]);
 
+  const statusCounts = useMemo(() => {
+    const counts = Object.keys(STATUS_DISPLAY_LABEL).reduce<Record<AuctionStatus, number>>((memo, key) => {
+      memo[key as AuctionStatus] = 0;
+      return memo;
+    }, {} as Record<AuctionStatus, number>);
+    listings.forEach((item) => {
+      if (item.status && counts[item.status] !== undefined) {
+        counts[item.status] += 1;
+      }
+    });
+    return counts;
+  }, [listings]);
+
+  const financeTransactions = finance?.transactions ?? [];
+  const escrowRecords = finance?.escrowRecords ?? [];
+  const payoutRequests = finance?.payoutRequests ?? [];
+  const availableBalance = finance?.availableBalance ?? 0;
+  const pendingEscrowHeldAmount = escrowRecords.reduce((total, record) => (record.status === "held" ? total + record.held_amount : total), 0);
+
+  const [overview, setOverview] = useState<SellerOverview | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+
+    async function loadOverview() {
+      try {
+        setOverviewLoading(true);
+        setOverviewError(null);
+        const data = await fetchSellerOverview();
+        if (cancelled) return;
+        setOverview(data);
+      } catch (err: any) {
+        if (!cancelled) setOverviewError(err?.message ?? "Failed to load overview");
+      } finally {
+        if (!cancelled) setOverviewLoading(false);
+      }
+    }
+
+    void loadOverview();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const earningsTimeline = overview?.earningsTimeline ?? [];
+
   async function onFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
     if (!hasStoredSession()) {
-      setCreateError("Sign in first to upload listing images.");
+      setWizardError("Sign in first to upload listing images.");
       return;
     }
 
     const selected = event.target.files ? Array.from(event.target.files) : [];
     if (!selected.length) return;
 
-    setCreateError("");
+    setWizardError("");
     setUploading(true);
     try {
       const urls = await uploadListingImages({ files: selected, accessToken: "" });
       setImages((prev) => [...prev, ...urls]);
     } catch (err) {
       if (err instanceof ApiRequestError) {
-        setCreateError(err.message);
+        setWizardError(err.message);
       } else {
-        setCreateError("Image upload failed.");
+        setWizardError("Image upload failed.");
       }
     } finally {
       setUploading(false);
@@ -200,72 +556,443 @@ export default function SellerDashboardPage() {
     setImages((prev) => prev.filter((_, idx) => idx !== index));
   }
 
-  async function onCreateListing(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setCreateError("");
-    setCreateSuccess("");
-
-    if (!hasStoredSession()) {
-      setCreateError("Sign in first to create a listing.");
-      return;
+  function buildWizardPayload(): CreateAuctionInput {
+    const trimmedTitle = title.trim();
+    if (!trimmedTitle) {
+      throw new Error("Title is required.");
     }
-
-    if (!canManageListings) {
-      setCreateError("Your account role cannot create listings. Use a seller/admin account.");
-      return;
+    const trimmedDescription = description.trim();
+    if (trimmedDescription.length < 10) {
+      throw new Error("Description must be at least 10 characters.");
     }
-
     const parsedStart = toPositiveInt(startingPrice);
     if (!parsedStart) {
-      setCreateError("Starting price must be a positive number.");
-      return;
+      throw new Error("Starting price must be a positive number.");
     }
-
+    const parsedMinIncrement = toPositiveInt(minBidIncrement) ?? 500;
     const isoEndTime = toIsoFromLocal(endTime);
     if (!isoEndTime) {
-      setCreateError("Select a valid end date and time.");
-      return;
+      throw new Error("Select a valid end date and time.");
     }
 
-    if (images.length === 0) {
-      setCreateError("Upload at least one image.");
-      return;
-    }
-
-    const input: CreateAuctionInput = {
-      title: title.trim(),
-      description: description.trim(),
+    return {
+      title: trimmedTitle,
+      description: trimmedDescription,
       category,
       images,
       startingPrice: parsedStart,
       endTime: isoEndTime,
+      minBidIncrement: parsedMinIncrement,
       reservePrice: toPositiveInt(reservePrice),
       buyItNowPrice: toPositiveInt(buyItNowPrice),
-      minBidIncrement: toPositiveInt(minBidIncrement),
     };
+  }
 
-    setCreateLoading(true);
+  function resetWizardForm() {
+    setTitle("");
+    setDescription("");
+    setCategory("general");
+    setStartingPrice("");
+    setReservePrice("");
+    setBuyItNowPrice("");
+    setMinBidIncrement("500");
+    setEndTime("");
+    setImages([]);
+    setEditingDraftId(null);
+    setWizardStep(0);
+  }
+
+  function loadAuctionIntoWizard(auction: Auction) {
+    setTitle(auction.title);
+    setDescription(auction.description);
+    setCategory(auction.category as CreateAuctionInput["category"]);
+    setStartingPrice(String(auction.startingPrice));
+    setReservePrice(auction.reservePrice ? String(auction.reservePrice) : "");
+    setBuyItNowPrice(auction.buyItNowPrice ? String(auction.buyItNowPrice) : "");
+    setMinBidIncrement(auction.minBidIncrement ? String(auction.minBidIncrement) : "500");
+    setEndTime(toDateTimeLocal(auction.endTime));
+    setImages(auction.images);
+    setWizardStep(0);
+    setEditingDraftId(auction.id);
+    setWizardSuccess(`Editing draft ${formatShortId(auction.id)}.`);
+  }
+
+  async function persistWizardListing(action: WizardAction) {
+    if (!hasStoredSession()) {
+      setWizardError("Sign in first to save listings.");
+      return;
+    }
+
+    if (!canManageListings) {
+      setWizardError("Your account role cannot manage listings.");
+      return;
+    }
+
+    setWizardError("");
+    setWizardSuccess("");
+    setWizardActionLoading(action);
+
     try {
-      const auction = await createAuction({ input, accessToken: "" });
-      setCreateSuccess(`Listing created and pending review. Auction ID: ${auction.id}`);
-      setTitle("");
-      setDescription("");
-      setCategory("general");
-      setStartingPrice("");
-      setReservePrice("");
-      setBuyItNowPrice("");
-      setMinBidIncrement("500");
-      setEndTime("");
-      setImages([]);
+      const payload = buildWizardPayload();
+      if (action === "review" && images.length === 0) {
+        throw new Error("Upload at least one image before submitting for review.");
+      }
+
+      const updatePayload: UpdateAuctionInput = {
+        title: payload.title,
+        description: payload.description,
+        category: payload.category,
+        images: payload.images,
+        startingPrice: payload.startingPrice,
+        reservePrice: payload.reservePrice,
+        buyItNowPrice: payload.buyItNowPrice,
+        minBidIncrement: payload.minBidIncrement,
+        endTime: payload.endTime,
+      };
+
+      if (editingDraftId) {
+        const updated = await updateAuction({ id: editingDraftId, input: updatePayload, accessToken: "" });
+        if (action === "review") {
+          const submitted = await submitAuctionDraft({ id: editingDraftId, accessToken: "" });
+          setWizardSuccess(`Listing ${formatShortId(submitted.id)} submitted for review.`);
+        } else {
+          setWizardSuccess(`Draft ${formatShortId(updated.id)} updated.`);
+        }
+      } else {
+        const createPayload: CreateAuctionInput = {
+          ...payload,
+          status: action === "draft" ? "draft" : "pending_review",
+        };
+        const created = await createAuction({ input: createPayload, accessToken: "" });
+        setWizardSuccess(
+          action === "draft" ? `Draft ${formatShortId(created.id)} saved.` : `Listing ${formatShortId(created.id)} submitted for review.`,
+        );
+      }
+
       await loadListings();
+      void loadFinance();
+      resetWizardForm();
     } catch (err) {
       if (err instanceof ApiRequestError) {
-        setCreateError(err.message);
+        setWizardError(err.message);
       } else {
-        setCreateError("Unable to create listing right now.");
+        setWizardError(err instanceof Error ? err.message : "Unable to save listing right now.");
       }
     } finally {
-      setCreateLoading(false);
+      setWizardActionLoading(null);
+    }
+  }
+
+  async function handleDeleteDraft(auction: Auction) {
+    if (!hasStoredSession()) {
+      setWizardError("Sign in first to delete drafts.");
+      return;
+    }
+    setWizardError("");
+    setWizardActionLoading(null);
+    setMutatingAuctionId(auction.id);
+    try {
+      await deleteAuction({ id: auction.id, accessToken: "" });
+      setWizardSuccess(`Draft ${formatShortId(auction.id)} deleted.`);
+      if (editingDraftId === auction.id) {
+        resetWizardForm();
+      }
+      await loadListings();
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : "Unable to delete draft.");
+    } finally {
+      setMutatingAuctionId(null);
+    }
+  }
+
+  async function handleSubmitDraft(auction: Auction) {
+    if (!hasStoredSession()) {
+      setWizardError("Sign in first to submit drafts.");
+      return;
+    }
+    setWizardError("");
+    setMutatingAuctionId(auction.id);
+    try {
+      const submitted = await submitAuctionDraft({ id: auction.id, accessToken: "" });
+      setWizardSuccess(`Listing ${formatShortId(submitted.id)} submitted for review.`);
+      if (editingDraftId === auction.id) {
+        resetWizardForm();
+      }
+      await loadListings();
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : "Unable to submit draft.");
+    } finally {
+      setMutatingAuctionId(null);
+    }
+  }
+
+  async function handleRelistAuction(auction: Auction) {
+    if (!hasStoredSession()) {
+      setWizardError("Sign in first to relist auctions.");
+      return;
+    }
+    setWizardError("");
+    setMutatingAuctionId(auction.id);
+    try {
+      const relisted = await relistAuction({ id: auction.id, accessToken: "" });
+      setWizardSuccess(`Relisted auction ${formatShortId(relisted.id)} as a draft.`);
+      await loadListings();
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : "Unable to relist auction.");
+    } finally {
+      setMutatingAuctionId(null);
+    }
+  }
+
+  async function handleReserveDecisionAction(auction: Auction, decision: "accept" | "relist" | "cancel") {
+    if (!hasStoredSession()) {
+      setWizardError("Sign in first to override reserve decisions.");
+      return;
+    }
+    setWizardError("");
+    setMutatingAuctionId(auction.id);
+    try {
+      const result = await decideReserve({ id: auction.id, decision, reason: "Seller override", accessToken: "" });
+      setWizardSuccess(
+        `Reserve decision applied (${decision}) on ${formatShortId(result.id)}.`,
+      );
+      await loadListings();
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : "Unable to apply reserve decision.");
+    } finally {
+      setMutatingAuctionId(null);
+    }
+  }
+
+  async function handleRequestPayout(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!hasStoredSession()) {
+      setPayoutError("Sign in first to request payouts.");
+      return;
+    }
+
+    const destination = payoutDestination.trim();
+    if (!destination) {
+      setPayoutError("Enter a destination for the payout.");
+      return;
+    }
+
+    const amount = parsePayoutAmount(payoutAmount);
+    if (amount !== undefined && amount > availableBalance) {
+      setPayoutError("Requested amount exceeds available balance.");
+      return;
+    }
+
+    setPayoutLoading(true);
+    setPayoutError(null);
+    setPayoutSuccess(null);
+    try {
+      const payload: SellerPayoutRequestInput = {
+        method: payoutMethod,
+        destination,
+        ...(amount ? { amount } : {}),
+      };
+      const response = await requestSellerPayout(payload);
+      setPayoutSuccess(
+        `Requested ${formatCurrency(response.request.amount)} via ${PAYOUT_METHOD_LABELS[payoutMethod]}.`,
+      );
+      setPayoutAmount("");
+      setPayoutDestination("");
+      await loadFinance();
+    } catch (err) {
+      setPayoutError(err instanceof Error ? err.message : "Unable to request payout.");
+    } finally {
+      setPayoutLoading(false);
+    }
+  }
+
+  async function handleIdDocumentUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setIdUploadLoading(true);
+    setIdUploadError(null);
+    try {
+      const [url] = await uploadListingImages({ files: [file], accessToken: "" });
+      if (url) {
+        setProfileForm((prev) => ({ ...prev, idDocumentUrl: url }));
+      }
+    } catch (err) {
+      setIdUploadError(err instanceof Error ? err.message : "Unable to upload document.");
+    } finally {
+      setIdUploadLoading(false);
+      event.target.value = "";
+    }
+  }
+
+  async function handleSaveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!user?.id) {
+      setProfileSaveError("Sign in first to update your profile.");
+      return;
+    }
+
+    setProfileSaving(true);
+    setProfileSaveError(null);
+    setProfileSaveSuccess(null);
+    try {
+      const payload: SellerProfileUpdatePayload = {
+        name: normalizeStringInput(profileForm.name),
+        phone: normalizeStringInput(profileForm.phone),
+        notificationPrefs,
+        location: normalizeStringInput(profileForm.location),
+        idDocumentUrl: profileForm.idDocumentUrl || undefined,
+        bankName: normalizeStringInput(profileForm.bankName),
+        bankAccount: normalizeStringInput(profileForm.bankAccount),
+        mobileMoney: normalizeStringInput(profileForm.mobileMoney),
+      };
+      const response = await updateSellerProfile(payload);
+      setProfile(response.profile);
+      setNotificationPrefs(mergeNotificationPrefs(response.user?.notificationPrefs));
+      setProfileForm({
+        name: response.user?.name ?? profileForm.name,
+        phone: response.user?.phone ?? profileForm.phone,
+        location: response.profile?.location ?? profileForm.location,
+        bankName: response.profile?.bankName ?? profileForm.bankName,
+        bankAccount: response.profile?.bankAccount ?? profileForm.bankAccount,
+        mobileMoney: response.profile?.mobileMoney ?? profileForm.mobileMoney,
+        idDocumentUrl: response.profile?.idDocumentUrl ?? profileForm.idDocumentUrl,
+      });
+      setProfileSaveSuccess("Profile updated successfully.");
+    } catch (err) {
+      setProfileSaveError(err instanceof Error ? err.message : "Unable to save profile.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  function renderWizardStep(): ReactNode {
+    switch (wizardStep) {
+      case 0:
+        return (
+          <div className="seller-wizard-step-body">
+            <label className="seller-wizard-step-label">Listing category</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as CreateAuctionInput["category"])}
+              className="h-10 w-full rounded-md border px-3 text-sm outline-none"
+              style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
+            >
+              {CATEGORY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <p className="seller-wizard-step-note">Picking the right category keeps your listing visible to the right buyers.</p>
+          </div>
+        );
+      case 1:
+        return (
+          <div className="seller-wizard-step-body space-y-3">
+            <label className="seller-wizard-step-label">Listing title</label>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="MacBook Pro M1 13-inch" />
+            <label className="seller-wizard-step-label">Description</label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="min-h-28 w-full rounded-md border px-3 py-2 text-sm outline-none"
+              style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
+              placeholder="Describe the condition, accessories, and any extras."
+            />
+          </div>
+        );
+      case 2:
+        return (
+          <div className="seller-wizard-step-body">
+            <div className="seller-wizard-step-body-header">
+              <h3 className="seller-wizard-step-label">Listing images</h3>
+              <label
+                className="inline-flex h-8 cursor-pointer items-center rounded-md border px-3 text-xs font-medium"
+                style={{ borderColor: "var(--app-border)", color: "var(--app-text)", background: "var(--app-bg)" }}
+              >
+                {uploading ? "Uploading..." : "Upload Files"}
+                <input type="file" accept="image/*" multiple className="hidden" disabled={uploading} onChange={onFilesSelected} />
+              </label>
+            </div>
+            {images.length === 0 ? (
+              <p className="text-xs" style={{ color: "var(--app-muted)" }}>
+                No images uploaded yet. Add at least one before submitting for review.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                {images.map((url, index) => (
+                  <div key={`${url}-${index}`} className="rounded-md border p-1" style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}>
+                    <img src={url} alt={`Listing ${index + 1}`} className="h-24 w-full rounded-sm object-cover" />
+                    <div className="mt-1 flex justify-end">
+                      <Button type="button" variant="outline" size="sm" onClick={() => removeImage(index)}>
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="seller-wizard-step-note">High-quality photos improve buyer confidence. Upload up to 15 images.</p>
+          </div>
+        );
+      case 3:
+        return (
+          <div className="seller-wizard-step-body grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <label className="seller-wizard-step-label">Starting price</label>
+              <Input inputMode="numeric" value={startingPrice} onChange={(e) => setStartingPrice(e.target.value)} placeholder="1,200,000" />
+            </div>
+            <div>
+              <label className="seller-wizard-step-label">Minimum increment</label>
+              <Input inputMode="numeric" value={minBidIncrement} onChange={(e) => setMinBidIncrement(e.target.value)} placeholder="500" />
+            </div>
+            <div>
+              <label className="seller-wizard-step-label">Reserve price (optional)</label>
+              <Input inputMode="numeric" value={reservePrice} onChange={(e) => setReservePrice(e.target.value)} placeholder="1,500,000" />
+            </div>
+            <div>
+              <label className="seller-wizard-step-label">Buy It Now (optional)</label>
+              <Input inputMode="numeric" value={buyItNowPrice} onChange={(e) => setBuyItNowPrice(e.target.value)} placeholder="1,800,000" />
+            </div>
+            <div className="md:col-span-2">
+              <label className="seller-wizard-step-label">End time</label>
+              <Input type="datetime-local" value={endTime} onChange={(e) => setEndTime(e.target.value)} />
+            </div>
+            <p className="seller-wizard-step-note md:col-span-2">
+              Finalize your pricing before moving to the payment step where the listing fee is collected and the auction is queued for review.
+            </p>
+          </div>
+        );
+      case 4:
+        return (
+          <div className="seller-wizard-step-body space-y-4">
+            <div className="seller-wizard-summary">
+              <div className="seller-wizard-summary-item">
+                <p className="seller-wizard-summary-label">Title</p>
+                <p className="seller-wizard-summary-value">{title || "Untitled listing"}</p>
+              </div>
+              <div className="seller-wizard-summary-item">
+                <p className="seller-wizard-summary-label">Category</p>
+                <p className="seller-wizard-summary-value">{category}</p>
+              </div>
+              <div className="seller-wizard-summary-item">
+                <p className="seller-wizard-summary-label">Starting price</p>
+                <p className="seller-wizard-summary-value">{startingPrice ? formatCurrency(Number(startingPrice.replace(/,/g, ""))) : "Not set"}</p>
+              </div>
+              <div className="seller-wizard-summary-item">
+                <p className="seller-wizard-summary-label">Ends</p>
+                <p className="seller-wizard-summary-value">{endTime ? toDateTimeLocal(endTime) : "Not scheduled"}</p>
+              </div>
+            </div>
+            <div className="seller-wizard-payment-note">
+              <p className="seller-wizard-step-note">
+                Your listing incurs an 8% platform commission once sold. Selecting <strong>Submit for review</strong> queues the auction for approval and confirms the fee terms.
+              </p>
+            </div>
+          </div>
+        );
+      default:
+        return null;
     }
   }
 
@@ -292,142 +1019,347 @@ export default function SellerDashboardPage() {
           </div>
         </div>
 
+        <div className="seller-finance-section">
+          <div className="seller-finance-header">
+            <div>
+              <p className="seller-finance-label">Finance health</p>
+              <p className="seller-finance-title">Transactions & escrow records</p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => void loadFinance()} disabled={financeLoading}>
+              {financeLoading ? "Refreshing…" : "Refresh data"}
+            </Button>
+          </div>
+          {financeError ? <p className="seller-finance-error">{financeError}</p> : null}
+        <div className="seller-finance-grid">
+          <div className="seller-finance-panel">
+            <div className="seller-finance-panel-title">Recent transactions</div>
+            <div className="seller-finance-table-wrapper">
+                {financeLoading && !finance ? (
+                  <div className="seller-finance-loading">Loading finance history…</div>
+                ) : (
+                  <table className="seller-finance-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th>Auction</th>
+                      <th className="text-right">Gross</th>
+                      <th className="text-right">Fees</th>
+                      <th>Commission</th>
+                      <th className="text-right">Net</th>
+                      <th>Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {financeTransactions.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="seller-finance-empty">
+                          No transactions recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      financeTransactions.map((txn) => {
+                        const statusMeta = getTransactionStatusMeta(txn.status);
+                        const commissionRateLabel = formatCommissionRate(txn.commissionRate);
+                        const commissionAmountLabel = txn.commission_amount !== null ? formatCurrency(txn.commission_amount) : "-";
+                        const feeAmount = calculateTotalFees(txn.grossAmount, txn.netAmount);
+                        return (
+                          <tr key={txn.id}>
+                            <td title={txn.id}>{formatShortId(txn.id)}</td>
+                            <td>{formatTransactionTypeLabel(txn.type)}</td>
+                            <td>
+                              <span className={`seller-badge seller-badge-${statusMeta.tone}`}>
+                                {statusMeta.label}
+                              </span>
+                            </td>
+                            <td title={txn.auctionId ?? ""}>{formatShortId(txn.auctionId)}</td>
+                            <td className="text-right">{formatCurrency(txn.grossAmount)}</td>
+                            <td className="text-right">{formatCurrency(feeAmount)}</td>
+                            <td>
+                              <div className="seller-finance-commission-rate">{commissionRateLabel}</div>
+                              <div className="seller-finance-commission-amount">{commissionAmountLabel}</div>
+                            </td>
+                            <td className="text-right">{formatCurrency(txn.netAmount)}</td>
+                            <td>{formatDate(txn.createdAt)}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+            <div className="seller-finance-panel">
+              <div className="seller-finance-panel-title">Escrow records</div>
+              <div className="seller-finance-table-wrapper">
+                {financeLoading && escrowRecords.length === 0 ? (
+                  <div className="seller-finance-loading">Loading escrow records…</div>
+                ) : (
+                  <table className="seller-finance-table">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Auction</th>
+                        <th>Status</th>
+                        <th className="text-right">Held</th>
+                        <th>Updated</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {escrowRecords.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="seller-finance-empty">
+                            No escrow activity recorded yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        escrowRecords.map((record) => {
+                          const statusMeta = getEscrowStatusMeta(record.status);
+                          const updatedAt = record.released_at ?? record.created_at;
+                          return (
+                            <tr key={record.id}>
+                              <td title={record.id}>{formatShortId(record.id)}</td>
+                              <td title={record.auction_id}>{formatShortId(record.auction_id)}</td>
+                              <td>
+                                <span className={`seller-badge seller-badge-${statusMeta.tone}`}>
+                                  {statusMeta.label}
+                                </span>
+                              </td>
+                              <td className="text-right">{formatCurrency(record.held_amount)}</td>
+                              <td>{formatDate(updatedAt)}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                )}
+          </div>
+        </div>
+        <div className="seller-finance-request-section">
+          <div className="seller-finance-request-summary">
+            <div className="seller-finance-summary-card">
+              <p className="seller-finance-summary-label">Available balance</p>
+              <p className="seller-finance-summary-value">{formatCurrency(availableBalance)}</p>
+              <p className="seller-finance-summary-note">{payoutRequests.length} payout requests logged</p>
+            </div>
+            <div className="seller-finance-summary-card">
+              <p className="seller-finance-summary-label">Escrow held</p>
+              <p className="seller-finance-summary-value">{formatCurrency(pendingEscrowHeldAmount)}</p>
+              <p className="seller-finance-summary-note">{escrowRecords.length} escrow records</p>
+            </div>
+          </div>
+          <div className="seller-finance-request-grid">
+            <div className="seller-finance-request-panel">
+              <div className="seller-finance-panel-title">Request payout</div>
+              <p className="seller-finance-request-subtitle">
+                Withdraw your available balance. Leave amount empty to request the full available balance.
+              </p>
+              {payoutError ? <p className="seller-wizard-message seller-wizard-message--error">{payoutError}</p> : null}
+              {payoutSuccess ? <p className="seller-wizard-message seller-wizard-message--success">{payoutSuccess}</p> : null}
+              <form className="seller-finance-request-form" onSubmit={handleRequestPayout}>
+                <label className="seller-finance-input-label" htmlFor="payout-amount">
+                  Amount (optional)
+                </label>
+                <Input
+                  id="payout-amount"
+                  inputMode="numeric"
+                  placeholder="e.g. 1,200,000"
+                  value={payoutAmount}
+                  onChange={(event) => setPayoutAmount(event.target.value)}
+                />
+                <label className="seller-finance-input-label" htmlFor="payout-method">
+                  Withdrawal method
+                </label>
+                <select
+                  id="payout-method"
+                  value={payoutMethod}
+                  onChange={(event) => setPayoutMethod(event.target.value as "mobile_money" | "bank")}
+                  className="seller-finance-select"
+                >
+                  {Object.entries(PAYOUT_METHOD_LABELS).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+                <label className="seller-finance-input-label" htmlFor="payout-destination">
+                  Destination (e.g. wallet or bank account)
+                </label>
+                <Input
+                  id="payout-destination"
+                  placeholder="Enter mobile money number or bank details"
+                  value={payoutDestination}
+                  onChange={(event) => setPayoutDestination(event.target.value)}
+                />
+                <Button type="submit" size="sm" disabled={payoutLoading} className="w-full">
+                  {payoutLoading ? "Requesting…" : "Request payout"}
+                </Button>
+              </form>
+            </div>
+            <div className="seller-finance-panel seller-finance-history-panel">
+              <div className="seller-finance-panel-title">Payout history</div>
+              <div className="seller-finance-table-wrapper">
+                <table className="seller-finance-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th className="text-right">Amount</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payoutRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="seller-finance-empty">
+                          No payout requests yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      payoutRequests.map((request) => {
+                        const statusMeta = getTransactionStatusMeta(request.status);
+                        const methodLabel = PAYOUT_METHOD_LABELS[request.method as "mobile_money" | "bank"] ?? request.method;
+                        return (
+                          <tr key={request.id}>
+                            <td title={request.id}>{formatShortId(request.id)}</td>
+                            <td className="text-right">{formatCurrency(request.amount)}</td>
+                            <td>{methodLabel}</td>
+                            <td>
+                              <span className={`seller-badge seller-badge-${statusMeta.tone}`}>
+                                {statusMeta.label}
+                              </span>
+                            </td>
+                            <td>{formatDate(request.created_at)}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+        </div>
+
+        <div className="seller-overview">
+          <div className="seller-overview-header">
+            <div>
+              <p className="seller-overview-label">Seller performance</p>
+              <p className="seller-overview-title">Live listings & payouts</p>
+            </div>
+            <Link href="/sell" className="seller-cta">
+              Quick create listing
+            </Link>
+          </div>
+          <div className="seller-metrics-grid">
+            <div className="seller-metric">
+              <p className="seller-metric-label">Active listings</p>
+              <p className="seller-metric-value">{overview?.activeListings ?? stats.active}</p>
+              <p className="seller-metric-note">
+                {overview ? `${overview.pendingApprovals} awaiting approval` : `${stats.pending} pending review`}
+              </p>
+            </div>
+            <div className="seller-metric">
+              <p className="seller-metric-label">Earnings this month</p>
+              <p className="seller-metric-value">{overview ? formatCurrency(overview.earningsThisMonth) : "Loading…"}</p>
+              <p className="seller-metric-note">{overview ? `${overview.totalListings} listings live` : `${stats.total} total listings`}</p>
+            </div>
+            <div className="seller-metric">
+              <p className="seller-metric-label">Pending payouts</p>
+              <p className="seller-metric-value">
+                {overview ? `${overview.pendingEscrowCount} records` : `${stats.pending} pending`}
+              </p>
+              <p className="seller-metric-note">{overview ? formatCurrency(overview.pendingEscrowAmount) : "—"}</p>
+            </div>
+          </div>
+          <div className="seller-chart-panel">
+            <div className="seller-chart-header">
+              <p className="seller-chart-title">Monthly earnings</p>
+              <p className="seller-chart-meta">{overviewLoading ? "Refreshing…" : "Net payouts by day"}</p>
+            </div>
+            {earningsTimeline.length === 0 ? (
+              <div className="seller-chart-empty">
+                {overviewLoading ? "Loading chart…" : overviewError ?? "No earnings recorded yet."}
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={160}>
+                <LineChart data={earningsTimeline} margin={{ left: 0, right: 0, top: 4, bottom: 0 }}>
+                  <CartesianGrid stroke="rgba(148, 163, 184, 0.3)" strokeDasharray="3 3" />
+                  <XAxis dataKey="label" tick={{ fill: "var(--app-muted)", fontSize: 11 }} axisLine={{ stroke: "var(--app-border)" }} />
+                  <YAxis tick={{ fill: "var(--app-muted)", fontSize: 11 }} axisLine={{ stroke: "var(--app-border)" }} allowDecimals={false} />
+                  <Tooltip
+                    cursor={{ stroke: "var(--app-border)" }}
+                    contentStyle={{ background: "var(--app-surface)", border: "1px solid var(--app-border)", borderRadius: 10 }}
+                    formatter={(value) => formatCurrency(Number(value ?? 0))}
+                  />
+                  <Line type="monotone" dataKey="value" stroke="var(--chart-purple)" strokeWidth={2} dot={{ r: 2 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        </div>
+
         {user?.id && canManageListings ? (
           <div className="px-5">
-            <form className="space-y-4 rounded-md border p-4" style={{ borderColor: "var(--app-border)", background: "var(--app-subtle)" }} onSubmit={onCreateListing}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold" style={{ color: "var(--app-text)" }}>
-                  Create New Listing
-                </h2>
-                <span className="text-xs" style={{ color: "var(--app-muted)" }}>
-                  Seller/Admin only
-                </span>
+            <div className="seller-wizard">
+              <div className="seller-wizard-header">
+                <div>
+                  <p className="seller-wizard-label">Listing wizard</p>
+                  <p className="seller-wizard-title">{editingDraftId ? "Editing draft" : "Create a new listing"}</p>
+                </div>
+                <Link href="/sell" className="seller-cta">
+                  Quick create listing
+                </Link>
               </div>
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div className="md:col-span-2">
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Title
-                  </label>
-                  <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="MacBook Pro M1 13-inch" required />
-                </div>
-
-                <div className="md:col-span-2">
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Description
-                  </label>
-                  <textarea
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="min-h-28 w-full rounded-md border px-3 py-2 text-sm outline-none"
-                    style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Category
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value as CreateAuctionInput["category"])}
-                    className="h-9 w-full rounded-md border px-3 text-sm outline-none"
-                    style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
-                  >
-                    {CATEGORY_OPTIONS.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    End Time
-                  </label>
-                  <Input type="datetime-local" value={endTime} onChange={(e) => setEndTime(e.target.value)} required />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Starting Price
-                  </label>
-                  <Input inputMode="numeric" value={startingPrice} onChange={(e) => setStartingPrice(e.target.value)} placeholder="1200000" required />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Minimum Increment
-                  </label>
-                  <Input inputMode="numeric" value={minBidIncrement} onChange={(e) => setMinBidIncrement(e.target.value)} placeholder="500" />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Reserve Price (optional)
-                  </label>
-                  <Input inputMode="numeric" value={reservePrice} onChange={(e) => setReservePrice(e.target.value)} placeholder="1500000" />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Buy It Now (optional)
-                  </label>
-                  <Input inputMode="numeric" value={buyItNowPrice} onChange={(e) => setBuyItNowPrice(e.target.value)} placeholder="1800000" />
-                </div>
+              <div className="seller-wizard-stepper" role="tablist" aria-label="Listing steps">
+                {WIZARD_STEPS.map((label, index) => {
+                  const isActive = wizardStep === index;
+                  return (
+                    <button
+                      key={label}
+                      type="button"
+                      className={`seller-wizard-step${isActive ? " seller-wizard-step--active" : ""}`}
+                      onClick={() => setWizardStep(index)}
+                      aria-current={isActive ? "step" : undefined}
+                    >
+                      <span className="seller-wizard-step-index">{index + 1}</span>
+                      <span className="seller-wizard-step-label">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
-
-              <div className="rounded-md border p-3" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
-                <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-medium" style={{ color: "var(--app-text)" }}>
-                    Listing Images
-                  </h3>
-                  <label
-                    className="inline-flex h-8 cursor-pointer items-center rounded-md border px-3 text-xs font-medium"
-                    style={{ borderColor: "var(--app-border)", color: "var(--app-text)", background: "var(--app-bg)" }}
-                  >
-                    {uploading ? "Uploading..." : "Upload Files"}
-                    <input type="file" accept="image/*" multiple className="hidden" disabled={uploading} onChange={onFilesSelected} />
-                  </label>
+              <div className="seller-wizard-content">{renderWizardStep()}</div>
+              {wizardError ? <p className="seller-wizard-message seller-wizard-message--error">{wizardError}</p> : null}
+              {wizardSuccess ? <p className="seller-wizard-message seller-wizard-message--success">{wizardSuccess}</p> : null}
+              <div className="seller-wizard-footer">
+                <div className="seller-wizard-controls">
+                  <Button variant="ghost" size="sm" onClick={() => setWizardStep((prev) => Math.max(prev - 1, 0))} disabled={wizardStep === 0}>
+                    Back
+                  </Button>
+                  {wizardStep < WIZARD_STEPS.length - 1 ? (
+                    <Button size="sm" onClick={() => setWizardStep((prev) => Math.min(prev + 1, WIZARD_STEPS.length - 1))}>
+                      Continue
+                    </Button>
+                  ) : null}
                 </div>
-                {images.length === 0 ? (
-                  <p className="text-xs" style={{ color: "var(--app-muted)" }}>
-                    No images uploaded yet.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                    {images.map((url, index) => (
-                      <div key={`${url}-${index}`} className="rounded-md border p-1" style={{ borderColor: "var(--app-border)", background: "var(--app-bg)" }}>
-                        <img src={url} alt={`Listing ${index + 1}`} className="h-24 w-full rounded-sm object-cover" />
-                        <div className="mt-1 flex justify-end">
-                          <Button type="button" variant="outline" size="sm" onClick={() => removeImage(index)}>
-                            Remove
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
+                {wizardStep === WIZARD_STEPS.length - 1 ? (
+                  <div className="seller-wizard-final-actions">
+                    <Button variant="outline" size="sm" onClick={() => void persistWizardListing("draft")} disabled={wizardActionLoading !== null || uploading}>
+                      {wizardActionLoading === "draft" ? "Saving draft…" : editingDraftId ? "Update draft" : "Save draft"}
+                    </Button>
+                    <Button size="sm" onClick={() => void persistWizardListing("review")} disabled={wizardActionLoading !== null || uploading}>
+                      {wizardActionLoading === "review" ? "Submitting…" : editingDraftId ? "Submit update" : "Submit for review"}
+                    </Button>
                   </div>
-                )}
+                ) : null}
               </div>
-
-              {createError ? (
-                <p className="rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--color-danger)", color: "var(--color-danger)", background: "var(--color-danger-muted)" }}>
-                  {createError}
-                </p>
-              ) : null}
-
-              {createSuccess ? (
-                <p className="rounded-md border px-3 py-2 text-sm" style={{ borderColor: "var(--color-success)", color: "var(--color-success)", background: "var(--color-success-muted)" }}>
-                  {createSuccess}
-                </p>
-              ) : null}
-
-              <Button type="submit" size="sm" disabled={createLoading || uploading}>
-                {createLoading ? "Creating..." : "Create Listing"}
-              </Button>
-            </form>
+            </div>
           </div>
         ) : null}
 
@@ -466,21 +1398,40 @@ export default function SellerDashboardPage() {
           </div>
         </div>
 
+        <div className="seller-status-chips" aria-label="Listing status filters">
+          {STATUS_CHIP_ORDER.map((option) => {
+            const count = option === "all" ? listings.length : statusCounts[option as AuctionStatus] ?? 0;
+            const isActive = statusFilter === option;
+            return (
+              <button
+                key={option}
+                type="button"
+                className={`seller-status-chip${isActive ? " seller-status-chip--active" : ""}`}
+                aria-pressed={isActive}
+                onClick={() => setStatusFilter(option)}
+              >
+                <span>{getStatusLabel(option)}</span>
+                <span className="seller-status-chip-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex flex-wrap gap-2 border-b px-5 py-4" style={{ borderColor: "var(--app-border)" }}>
           <div className="min-w-64 flex-1">
             <Input placeholder="Search your listings..." value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value as ListingStatusFilter)}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as ListingStatusFilter)}
             className="h-8 rounded-md border px-3 text-sm outline-none"
             style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
           >
-            <option value="all">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="pending_review">Pending Review</option>
-            <option value="ended">Ended</option>
-            <option value="rejected">Rejected</option>
+            {STATUS_SELECT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -557,6 +1508,87 @@ export default function SellerDashboardPage() {
             </div>
           )
         ) : null}
+        <section className="seller-profile-section">
+          <div className="seller-profile-header">
+            <div>
+              <p className="seller-profile-label">Profile & settings</p>
+              <h2 className="seller-profile-title">Seller identity</h2>
+              <p className="seller-profile-description">
+                Keep your contact, verification, and payout preferences up to date so the admin team can respond quickly.
+              </p>
+            </div>
+            <div className="seller-profile-plan">
+              <span>Standard seller</span>
+              <span className="seller-profile-plan-fee">8% listing fee</span>
+            </div>
+          </div>
+          {profileError ? <p className="seller-profile-message seller-profile-message--error">{profileError}</p> : null}
+          {profileLoading ? (
+            <p className="seller-profile-message">Loading profile data…</p>
+          ) : (
+            <form className="seller-profile-form" onSubmit={handleSaveProfile}>
+              <div className="seller-profile-grid">
+                <label className="seller-profile-field">
+                  <span>Full name</span>
+                  <Input value={profileForm.name} onChange={(e) => setProfileForm((prev) => ({ ...prev, name: e.target.value }))} />
+                </label>
+                <label className="seller-profile-field">
+                  <span>Phone number</span>
+                  <Input value={profileForm.phone} onChange={(e) => setProfileForm((prev) => ({ ...prev, phone: e.target.value }))} />
+                </label>
+                <label className="seller-profile-field">
+                  <span>Location</span>
+                  <Input value={profileForm.location} onChange={(e) => setProfileForm((prev) => ({ ...prev, location: e.target.value }))} />
+                </label>
+                <label className="seller-profile-field">
+                  <span>Bank name</span>
+                  <Input value={profileForm.bankName} onChange={(e) => setProfileForm((prev) => ({ ...prev, bankName: e.target.value }))} />
+                </label>
+                <label className="seller-profile-field">
+                  <span>Bank account</span>
+                  <Input value={profileForm.bankAccount} onChange={(e) => setProfileForm((prev) => ({ ...prev, bankAccount: e.target.value }))} />
+                </label>
+                <label className="seller-profile-field">
+                  <span>Mobile money</span>
+                  <Input value={profileForm.mobileMoney} onChange={(e) => setProfileForm((prev) => ({ ...prev, mobileMoney: e.target.value }))} />
+                </label>
+              </div>
+              <div className="seller-profile-notifications">
+                <p className="seller-profile-label">Notifications</p>
+                <div className="seller-profile-notification-grid">
+                  {(["email", "sms", "push", "inApp"] as Array<keyof NotificationPrefs>).map((pref) => (
+                    <label key={pref} className="seller-profile-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(notificationPrefs[pref])}
+                        onChange={(event) => setNotificationPrefs((prev) => ({ ...prev, [pref]: event.target.checked }))}
+                      />
+                      <span>{pref === "inApp" ? "In-app alerts" : `${pref.toUpperCase()} alerts`}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="seller-profile-id">
+                <div className="seller-profile-id-preview">
+                  {profileForm.idDocumentUrl ? <img src={profileForm.idDocumentUrl} alt="Verification" /> : <p>No verification document uploaded yet.</p>}
+                </div>
+                <label className="seller-profile-upload">
+                  <span>{idUploadLoading ? "Uploading…" : "Upload ID or license"}</span>
+                  <input type="file" accept="image/*,application/pdf" onChange={handleIdDocumentUpload} disabled={idUploadLoading} />
+                </label>
+                {idUploadError ? <p className="seller-profile-message seller-profile-message--error">{idUploadError}</p> : null}
+              </div>
+              {profileSaveError ? <p className="seller-profile-message seller-profile-message--error">{profileSaveError}</p> : null}
+              {profileSaveSuccess ? <p className="seller-profile-message seller-profile-message--success">{profileSaveSuccess}</p> : null}
+              <div className="seller-profile-actions">
+                <Button type="submit" size="sm" disabled={profileSaving}>
+                  {profileSaving ? "Saving…" : "Save profile"}
+                </Button>
+                <p className="seller-profile-help">Changes to your profile are logged for the admin team.</p>
+              </div>
+            </form>
+          )}
+        </section>
       </div>
     </div>
   );

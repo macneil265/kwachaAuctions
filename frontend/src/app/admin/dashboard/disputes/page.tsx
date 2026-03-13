@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { AlertTriangle, CheckCircle2, Eye, Filter, Gavel, Search as SearchIcon, Shield, Timer, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -31,6 +32,8 @@ export default function AdminDisputesPage() {
   const [selected, setSelected] = useState<AdminDispute | null>(null);
   const [selectedLoading, setSelectedLoading] = useState(false);
   const [notes, setNotes] = useState("");
+  const [filtersInitialized, setFiltersInitialized] = useState(false);
+  const searchParams = useSearchParams();
 
   const params = useMemo(
     () => ({ page, limit: 15, status: status === "all" ? undefined : status, search: query.trim() || undefined }),
@@ -59,6 +62,16 @@ export default function AdminDisputesPage() {
       cancelled = true;
     };
   }, [params]);
+
+  useEffect(() => {
+    if (filtersInitialized) return;
+    const nextStatus = searchParams.get("status") as StatusFilter | null;
+    if (nextStatus && ["open", "under_review", "resolved", "escalated", "all"].includes(nextStatus)) {
+      setStatus(nextStatus);
+      setPage(1);
+    }
+    setFiltersInitialized(true);
+  }, [filtersInitialized, searchParams]);
 
   async function openDispute(id: string) {
     setSelectedLoading(true);

@@ -38,8 +38,27 @@ model User {
   transactionsAsPayer                            Transaction[]    @relation("TransactionPayer")
   watchlist                                      watchlist[]
   authIdentities                                 AuthIdentity[]
+  seller_profile                                seller_profiles?        @relation("SellerProfile")
+  seller_payout_requests                        seller_payout_requests[] @relation("SellerPayoutRequests")
 
   @@map("users")
+}
+
+model seller_profiles {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id           String   @map("user_id") @db.Uuid @unique
+  location          String?
+  id_document_url   String?  @map("id_document_url")
+  bank_name         String?  @map("bank_name")
+  bank_account      String?  @map("bank_account")
+  mobile_money      String?  @map("mobile_money")
+  created_at        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updated_at        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user              User     @relation("SellerProfile", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "idx_seller_profiles_user")
+  @@map("seller_profiles")
 }
 
 model AuthIdentity {
@@ -149,10 +168,30 @@ model Transaction {
   auction           Auction?            @relation(fields: [auctionId], references: [id], onUpdate: NoAction)
   payee             User?               @relation("TransactionPayee", fields: [payeeId], references: [id], onUpdate: NoAction)
   payer             User?               @relation("TransactionPayer", fields: [payerId], references: [id], onUpdate: NoAction)
+  payout_request    seller_payout_requests? @relation("PayoutRequestTransaction")
 
   @@index([auctionId], map: "idx_transactions_auction")
   @@index([payerId], map: "idx_transactions_payer")
   @@map("transactions")
+}
+
+model seller_payout_requests {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seller_id      String             @map("seller_id") @db.Uuid
+  amount         Int
+  method         String             @db.VarChar(64)
+  destination    String             @db.Text
+  status         transaction_status @default(pending)
+  transaction_id String?            @map("transaction_id") @db.Uuid @unique
+  metadata       Json?
+  created_at     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updated_at     DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  seller         User               @relation("SellerPayoutRequests", fields: [seller_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  transaction    Transaction?       @relation("PayoutRequestTransaction", fields: [transaction_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([seller_id], map: "idx_seller_payout_requests_seller")
+  @@map("seller_payout_requests")
 }
 
 model disputes {

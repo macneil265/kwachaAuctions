@@ -2,6 +2,7 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { AlertTriangle, CheckCircle2, Clock4, Download, Eye, Filter, Flag, List, Pencil, Pause, Plus, Search as SearchIcon, XCircle } from "lucide-react";
 import { toast } from "sonner";
@@ -66,6 +67,8 @@ export default function AdminAuctionsPage() {
   const [bidsLoading, setBidsLoading] = useState(false);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("all");
+  const [filtersInitialized, setFiltersInitialized] = useState(false);
+  const searchParams = useSearchParams();
   const bidsRef = useRef<HTMLDivElement | null>(null);
   const reserveRef = useRef<HTMLDivElement | null>(null);
   const [scrollTarget, setScrollTarget] = useState<"bids" | "reserve" | null>(null);
@@ -138,6 +141,24 @@ export default function AdminAuctionsPage() {
     setItems(response.items);
     setPagination(response.pagination);
   }, [data]);
+
+  useEffect(() => {
+    if (filtersInitialized) return;
+    const view = searchParams.get("view");
+    const status = searchParams.get("status");
+    if (view === "pending") {
+      setViewMode("pending");
+      setParams({ page: 1, limit: 50, status: "pending_review" });
+    } else if (status) {
+      setViewMode("all");
+      setParams((prev) => ({
+        ...prev,
+        status: STATUS_OPTIONS.some((opt) => opt.value === status) ? (status as AdminAuctionListParams["status"]) : "all",
+        page: 1,
+      }));
+    }
+    setFiltersInitialized(true);
+  }, [filtersInitialized, searchParams]);
 
   const normalizeImages = (images: string[]) => images.map((image) => image.trim()).filter(Boolean);
 

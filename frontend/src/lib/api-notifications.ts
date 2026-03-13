@@ -43,3 +43,15 @@ export async function sendTargetedAdminNotification(userId: string, message: str
   }
   return payload.data;
 }
+
+export async function markAdminNotificationRead(id: string) {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/notifications/${id}/read`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+  });
+  const payload = (await response.json()) as ApiOk<{ message: string }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Failed to mark notification", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data;
+}

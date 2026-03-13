@@ -23,9 +23,11 @@ import { adminActivityRouter } from "./modules/admin/admin.activity.routes";
 import { adminErrorsRouter } from "./modules/admin/admin.errors.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { auctionsRouter } from "./modules/auctions/auctions.routes";
+import { buyerRouter } from "./modules/buyer/buyer.routes";
 import { notificationsRouter } from "./modules/notifications/notifications.routes";
 import { uploadsRouter } from "./modules/uploads/uploads.routes";
 import { usersRouter } from "./modules/users/users.routes";
+import { sellerRouter } from "./modules/seller/seller.routes";
 
 export const app = express();
 
@@ -61,6 +63,8 @@ app.use("/api/v1/admin/overview", adminOverviewRouter);
 app.use("/api/v1/admin/activity", adminActivityRouter);
 app.use("/api/v1/admin/errors", adminErrorsRouter);
 app.use("/api/v1/users", usersRouter);
+app.use("/api/v1/seller", sellerRouter);
+app.use("/api/v1/buyer", buyerRouter);
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok" });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Activity,
@@ -15,6 +15,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -47,6 +48,12 @@ type HealthSnapshot = {
   socket: HealthItem;
   services: Record<string, HealthItem>;
   servicesLatencyMs?: number;
+};
+
+type HealthHistoryPoint = {
+  label: string;
+  apiLatency: number;
+  socketLatency: number;
 };
 
 const FALLBACK_OVERVIEW: AdminOverviewResponse = {
@@ -126,18 +133,27 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { events, connected: activityConnected, error: activityError } = useAdminActivityFeed(40);
+  const [healthHistory, setHealthHistory] = useState<HealthHistoryPoint[]>([]);
+
+  const recordHealthSnapshot = useCallback((snapshot: HealthSnapshot) => {
+    setHealth(snapshot);
+    const label = new Date().toLocaleTimeString("en-MW", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    setHealthHistory((current) => {
+      const next = [...current, { label, apiLatency: snapshot.api.latencyMs ?? 0, socketLatency: snapshot.socket.latencyMs ?? 0 }];
+      return next.slice(-12);
+    });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
       setError(null);
-      const [overviewResult, analyticsResult, financeResult, disputesResult, healthResult, errorsResult] = await Promise.allSettled([
+      const [overviewResult, analyticsResult, financeResult, disputesResult, errorsResult] = await Promise.allSettled([
         fetchAdminOverview(),
         getAdminAnalyticsOverview({ accessToken: "" }),
         getAdminFinanceOverview({ accessToken: "" }),
         fetchAdminDisputes({ status: "open", page: 1, limit: 1 }),
-        fetchHealthSnapshot(),
         fetchAdminErrors(8),
       ]);
 
@@ -174,9 +190,6 @@ export default function AdminDashboardPage() {
         failed.push("disputes");
       }
 
-      if (healthResult.status === "fulfilled") {
-        setHealth(healthResult.value);
-      }
 
       if (errorsResult.status === "fulfilled") {
         setRecentErrors(errorsResult.value);
@@ -192,6 +205,27 @@ export default function AdminDashboardPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function refresh() {
+      try {
+        const snapshot = await fetchHealthSnapshot();
+        if (cancelled) return;
+        recordHealthSnapshot(snapshot);
+      } catch {
+        if (cancelled) return;
+      }
+    }
+    void refresh();
+    const interval = setInterval(() => {
+      void refresh();
+    }, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [recordHealthSnapshot]);
 
   const revenueSeries = useMemo(() => {
     const rows = finance?.recentTransactions ?? [];
@@ -215,14 +249,58 @@ export default function AdminDashboardPage() {
     ];
   }, [analytics]);
 
+  const overviewSeries = useMemo(() => {
+    const metrics = overview.metrics;
+    return [
+      { name: "Live auctions", value: metrics.liveAuctions },
+      { name: "Pending approvals", value: metrics.pendingApprovals },
+      { name: "Open disputes", value: metrics.openDisputes },
+      { name: "New users", value: metrics.newUsers },
+    ];
+  }, [overview]);
+
+  const overviewColors = ["var(--chart-blue)", "var(--chart-orange)", "var(--chart-green)", "var(--chart-red)"];
+  const statusColors = ["var(--chart-blue)", "var(--chart-orange)", "var(--chart-green)"];
+
+  const revenueDelta = overview.metrics.revenueToday - overview.metrics.revenueYesterday;
+  const revenueTrendLabel = revenueDelta === 0
+    ? "Flat vs yesterday"
+    : `${revenueDelta > 0 ? "+" : "-"}${formatCurrency(Math.abs(revenueDelta))} vs yesterday`;
   const stats = [
-    { label: "Live auctions", value: overview.metrics.liveAuctions, icon: <Activity size={14} /> },
-    { label: "Bids today", value: overview.metrics.bidsToday, icon: <Gavel size={14} /> },
-    { label: "Revenue today", value: formatCurrency(overview.metrics.revenueToday), icon: <DollarSign size={14} /> },
-    { label: "New users", value: overview.metrics.newUsers, icon: <Users size={14} /> },
-    { label: "Pending approvals", value: overview.metrics.pendingApprovals, icon: <ShieldCheck size={14} /> },
-    { label: "Open disputes", value: overview.metrics.openDisputes, icon: <AlertTriangle size={14} /> },
-    { label: "Completed txns", value: finance?.summary.completedTransactions ?? 0, icon: <BellRing size={14} /> },
+    {
+      label: "Live auctions",
+      value: overview.metrics.liveAuctions,
+      detail: `${overview.metrics.pendingApprovals} awaiting review`,
+      icon: <Activity size={14} />,
+    },
+    { label: "Bids today", value: overview.metrics.bidsToday, detail: "Realtime feed", icon: <Gavel size={14} /> },
+    {
+      label: "Revenue today",
+      value: formatCurrency(overview.metrics.revenueToday),
+      detail: `Yesterday ${formatCurrency(overview.metrics.revenueYesterday)}`,
+      trend: revenueTrendLabel,
+      trendTone: revenueDelta >= 0 ? "positive" : "negative",
+      icon: <DollarSign size={14} />,
+    },
+    { label: "New users", value: overview.metrics.newUsers, detail: "Fresh registrations", icon: <Users size={14} /> },
+    {
+      label: "Pending approvals",
+      value: overview.metrics.pendingApprovals,
+      detail: "Awaiting review",
+      icon: <ShieldCheck size={14} />,
+    },
+    {
+      label: "Open disputes",
+      value: overview.metrics.openDisputes,
+      detail: "Priority queue",
+      icon: <AlertTriangle size={14} />,
+    },
+    {
+      label: "Completed txns",
+      value: finance?.summary.completedTransactions ?? 0,
+      detail: "Today",
+      icon: <BellRing size={14} />,
+    },
   ];
 
   return (
@@ -238,13 +316,17 @@ export default function AdminDashboardPage() {
               animate="visible"
               variants={statVariants}
             >
-              <div className="admin-stat-label">{stat.label}</div>
+              <div className="admin-stat-head">
+                <div className="admin-stat-icon">{stat.icon}</div>
+                <div className="admin-stat-label">{stat.label}</div>
+              </div>
               <div className="admin-stat-value">
                 {typeof stat.value === "number" ? stat.value.toLocaleString() : stat.value}
               </div>
-              <div className="admin-stat-subtle">
-                {loading ? "Loading…" : error ? "Partial data" : "Live snapshot"}
-              </div>
+              {stat.trend ? (
+                <div className={`admin-stat-trend ${stat.trendTone ?? ""}`}>{stat.trend}</div>
+              ) : null}
+              {stat.detail ? <div className="admin-stat-detail">{stat.detail}</div> : null}
             </motion.div>
           ))}
         </motion.div>
@@ -259,54 +341,52 @@ export default function AdminDashboardPage() {
         >
           <div className="admin-header-left" style={{ gap: 4 }}>
             <div className="admin-page-kicker">Health snapshot</div>
-            <div className="admin-feed-meta">
-              {health ? `Services check ${health.servicesLatencyMs ?? 0}ms` : "Loading health checks…"}
-            </div>
+            <div className="admin-feed-meta">{health ? "Live health graph" : "Gathering health data…"}</div>
           </div>
-            <div className="admin-feed" style={{ marginTop: 10 }}>
-              <div className="admin-feed-item">
-                <div className="admin-feed-icon">
-                  <Activity size={14} />
+          <div className="admin-health-grid">
+            <div className="admin-health-chart-panel">
+              {healthHistory.length === 0 ? (
+                <div className="admin-chart-empty">Waiting for health data…</div>
+              ) : (
+                <ResponsiveContainer width="100%" height={220}>
+                  <LineChart data={healthHistory} margin={{ left: 0, right: 0, top: 16, bottom: 0 }}>
+                    <CartesianGrid stroke="rgba(148, 163, 184, 0.25)" strokeDasharray="3 3" />
+                    <XAxis dataKey="label" tick={{ fill: "var(--admin-muted)", fontSize: 11 }} axisLine={{ stroke: "var(--admin-border)" }} />
+                    <YAxis tick={{ fill: "var(--admin-muted)", fontSize: 11 }} axisLine={{ stroke: "var(--admin-border)" }} allowDecimals={false} />
+                    <Tooltip
+                      cursor={{ fill: "rgba(78, 161, 211, 0.08)" }}
+                      contentStyle={{ background: "var(--admin-surface)", border: "1px solid var(--admin-border)", borderRadius: 10 }}
+                      labelStyle={{ color: "var(--admin-muted)" }}
+                    />
+                    <Line type="monotone" dataKey="apiLatency" stroke="var(--chart-purple)" strokeWidth={2} dot={{ r: 2 }} name="API latency" />
+                    <Line type="monotone" dataKey="socketLatency" stroke="var(--chart-green)" strokeWidth={2} dot={{ r: 2 }} name="Socket latency" />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+            <div className="admin-health-status">
+              <div className="admin-health-status-header">Service statuses</div>
+              <div className="admin-health-status-core">
+                <div className="admin-health-status-row">
+                  <span>API</span>
+                  <span className="admin-health-pill">{health?.api.status ?? "unknown"}</span>
+                  <span className="admin-health-latency">{health?.api.latencyMs ?? "—"} ms</span>
                 </div>
-                <div className="admin-feed-body">
-                  <div className="admin-feed-title">API</div>
-                  <div className="admin-feed-meta">{health?.api.detail ?? "Health endpoint"}</div>
+                <div className="admin-health-status-row">
+                  <span>Socket</span>
+                  <span className="admin-health-pill">{health?.socket.status ?? "unknown"}</span>
+                  <span className="admin-health-latency">{health?.socket.latencyMs ?? "—"} ms</span>
                 </div>
-                <div className="admin-pill">{health?.api.status ?? "unknown"}</div>
-              <div className="admin-feed-meta">{health?.api.latencyMs ?? "—"} ms</div>
               </div>
-              <div className="admin-feed-item">
-                <div className="admin-feed-icon">
-                  <Activity size={14} />
-                </div>
-                <div className="admin-feed-body">
-                  <div className="admin-feed-title">Socket</div>
-                  <div className="admin-feed-meta">{health?.socket.detail ?? "Socket status"}</div>
-                </div>
-                <div className="admin-pill">{health?.socket.status ?? "unknown"}</div>
-              <div className="admin-feed-meta">{health?.socket.latencyMs ?? "—"} ms</div>
+              <div className="admin-health-services">
+                {(health ? Object.entries(health.services) : []).map(([name, service]) => (
+                  <div key={name} className="admin-health-status-row">
+                    <span className="capitalize">{name}</span>
+                    <span className="admin-health-pill">{service.status}</span>
+                    <span className="admin-health-latency">{service.latencyMs ?? "—"} ms</span>
+                  </div>
+                ))}
               </div>
-              <div className="admin-feed-item">
-                <div className="admin-feed-icon">
-                  <Activity size={14} />
-                </div>
-                <div className="admin-feed-body">
-                  <div className="admin-feed-title">Postgres</div>
-                  <div className="admin-feed-meta">{health?.services.postgres?.detail ?? "Database status"}</div>
-                </div>
-                <div className="admin-pill">{health?.services.postgres?.status ?? "unknown"}</div>
-              <div className="admin-feed-meta">{health?.servicesLatencyMs ?? "—"} ms</div>
-              </div>
-              <div className="admin-feed-item">
-                <div className="admin-feed-icon">
-                  <Activity size={14} />
-                </div>
-                <div className="admin-feed-body">
-                  <div className="admin-feed-title">Redis</div>
-                  <div className="admin-feed-meta">{health?.services.redis?.detail ?? "Cache status"}</div>
-                </div>
-                <div className="admin-pill">{health?.services.redis?.status ?? "unknown"}</div>
-              <div className="admin-feed-meta">{health?.servicesLatencyMs ?? "—"} ms</div>
             </div>
           </div>
         </motion.div>
@@ -385,8 +465,8 @@ export default function AdminDashboardPage() {
                         labelStyle={{ color: "var(--admin-muted)" }}
                         formatter={(value) => formatCurrency(Number(value ?? 0))}
                       />
-                      <Line type="monotone" dataKey="gross" stroke="var(--admin-accent)" strokeWidth={2} dot={false} name="Gross" />
-                      <Line type="monotone" dataKey="net" stroke="var(--admin-accent-strong)" strokeWidth={2} dot={false} name="Net" />
+                      <Line type="monotone" dataKey="gross" stroke="var(--chart-blue)" strokeWidth={2} dot={false} name="Gross" />
+                      <Line type="monotone" dataKey="net" stroke="var(--chart-green)" strokeWidth={2} dot={false} name="Net" />
                     </LineChart>
                   </ResponsiveContainer>
                 )}
@@ -412,7 +492,46 @@ export default function AdminDashboardPage() {
                         contentStyle={{ background: "var(--admin-surface)", border: "1px solid var(--admin-border)", borderRadius: 10 }}
                         labelStyle={{ color: "var(--admin-muted)" }}
                       />
-                      <Bar dataKey="value" fill="var(--admin-accent)" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                        {auctionStatusSeries.map((entry, index) => (
+                          <Cell key={`${entry.name}-${index}`} fill={statusColors[index % statusColors.length]} />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </div>
+            <div className="admin-chart-panel">
+              <div className="admin-chart-header">
+                <div className="admin-chart-title">Operational snapshot</div>
+                <div className="admin-chart-meta">Live overview metrics</div>
+              </div>
+              <div className="admin-chart">
+                {overviewSeries.every((point) => point.value === 0) ? (
+                  <div className="admin-chart-empty">{loading ? "Loading overview…" : "No overview data yet."}</div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={overviewSeries} layout="vertical" margin={{ top: 8, right: 10, left: 0, bottom: 2 }}>
+                      <CartesianGrid stroke="var(--admin-border)" strokeDasharray="3 3" />
+                      <XAxis type="number" tick={{ fill: "var(--admin-muted)", fontSize: 12 }} axisLine={{ stroke: "var(--admin-border)" }} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        tick={{ fill: "var(--admin-muted)", fontSize: 12 }}
+                        axisLine={{ stroke: "var(--admin-border)" }}
+                        width={130}
+                      />
+                      <Tooltip
+                        cursor={{ fill: "rgba(78, 161, 211, 0.08)" }}
+                        contentStyle={{ background: "var(--admin-surface)", border: "1px solid var(--admin-border)", borderRadius: 10 }}
+                        labelStyle={{ color: "var(--admin-muted)" }}
+                      />
+                      <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                        {overviewSeries.map((entry, index) => (
+                          <Cell key={`${entry.name}-${index}`} fill={overviewColors[index % overviewColors.length]} />
+                        ))}
+                      </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 )}
@@ -447,7 +566,7 @@ export default function AdminDashboardPage() {
               </div>
             )}
             {events.map((event) => (
-              <div key={event.id} className="admin-feed-item">
+              <div key={`${event.id}-${event.timestamp ?? ""}`} className="admin-feed-item">
                 <div className="admin-feed-icon">
                   {event.type === "bid" ? <Gavel size={15} /> : event.type === "payment" ? <DollarSign size={15} /> : <Activity size={15} />}
                 </div>

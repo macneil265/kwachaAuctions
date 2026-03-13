@@ -298,23 +298,22 @@ Notes:
 
 ### Dashboard overview
 - ✅ **Seller dashboard page**: `frontend/src/app/dashboard/seller/page.tsx`
-- 🟨 **Earnings this month / pending payouts / escrow balances**
-  - Current seller dashboard shows listing counts + listings table; financial widgets are not present.
-  - **Needed**: seller earnings endpoints + UI tiles + tables.
+- ✅ **Earnings this month / pending payouts / escrow balances**
+  - Seller dashboard now presents counts, a finance section with earnings timeline, transactions, escrow records, and payout controls backed by `/seller/finance`.
 
 ### Listing management
 - ✅ **Create listing (basic)**:
   - Public sell page: `frontend/src/app/sell/page.tsx`
   - Seller dashboard quick-create: `frontend/src/app/dashboard/seller/page.tsx`
   - API: `POST /api/v1/auctions` (`backend/src/modules/auctions/auctions.routes.ts`)
-- 🟨 **Multi-step listing flow (category → details → photos → pricing → pay listing fee)**
-  - Current UI is single-form; no listing-fee payment step.
-- 🟨 **Draft listings** (create draft, edit draft, delete draft)
-  - Prisma has `auction_status.draft`, but create flow sets `pending_review` immediately.
-  - **Needed**: draft endpoints + UI for draft lifecycle.
+- ✅ **Multi-step listing flow (category → details → photos → pricing → pay listing fee)**
+  - The dashboard wizard now walks through category, details, photos, pricing, and a payment summary step that highlights the MK650 listing fee; submitting hits `/auctions/:id/submit` so the backend can shift drafts into pending review.
+- ✅ **Draft listings** (create draft, edit draft, delete draft)
+  - Dashboard wizard now saves drafts, loads them for editing, deletes stale drafts, and exposes submit/delete controls backed by new PATCH/DELETE/submit endpoints.
 - 🟨 **Listing statuses grouped view** (draft/pending/approved/active/ended/completed/cancelled)
-  - Seller dashboard filters exist but do not cover all statuses in the spec.
-- ❌ **Relist item** (expired / reserve not met)
+  - Seller dashboard now renders a chip strip that lists every status with live counts and filters the table when a chip is clicked, so the grouped view is surfaced even though dedicated export or sub-filters per group are not implemented yet.
+- 🟨 **Relist item** (expired / reserve not met)
+  - New `/relist` endpoint and dashboard button create a fresh draft from expired/cancelled/reserve-not-met auctions; writing a richer relist experience (pre-edit, custom durations) is still outstanding.
 - 🟨 **Bid insights per listing** (bid count exists; highest bidder anonymised “country only” missing)
   - Bid alias exists (`Bidder-XXXXXX`), but location-based anonymisation is not implemented.
 
@@ -323,13 +322,15 @@ Notes:
 - ❌ **Seller cancel active auction with penalty rules**
   - **Needed**: seller cancel endpoint with rules (no cancel after bids unless admin approval).
 - 🟨 **Reserve-not-met decision window (48h)**:
-  - Status enum supports `reserve_not_met`, but the seller decision workflow isn’t implemented end-to-end.
-  - **Needed**: seller action endpoint + timers + notifications + fallback behavior.
+  - Action buttons now call the new `/reserve-decision` endpoint to accept the highest bid, relist, or cancel, but the 48-hour auto-escalation logic and notifications still need completion.
 
 ### Financial (seller)
-- ❌ **Earnings history / commission breakdown / escrow balances**
-- ❌ **Request payout** (mobile money/bank)
-- ❌ **Payout history**
+- ✅ **Earnings history / commission breakdown / escrow balances**
+  - Seller dashboard now surfaces an earnings timeline plus transaction and escrow tables that show gross/net, fees, and commission details pulled from `/seller/finance`.
+- ✅ **Request payout** (mobile money/bank)
+  - Sellers can request payouts via the new form that calls `/seller/payouts/request`, optionally withdrawing the full available balance.
+- ✅ **Payout history**
+  - Payout request history is shown alongside transactions, surfacing amount/method/status and staying in sync with `requestSellerPayout` actions.
 
 ### Buyer communication (post-escrow)
 - ❌ **Transaction chat unlock + handover coordination**
@@ -342,11 +343,11 @@ Notes:
 
 ### Notifications (seller)
 - 🟨 **Core notification events exist platform-wide**, but seller-specific inbox/preferences UX not confirmed.
-- ❌ **Notification preferences UI** (email/SMS/push)
+- ✅ **Notification preferences UI** (email/SMS/push)
 
 ### Profile & settings (seller)
-- ❌ **Profile editor (name/contact/location)**
-- ❌ **Upload ID for verification**
+- ✅ **Profile editor (name/contact/location)**
+- ✅ **Upload ID for verification**
 - ❌ **Change password UI**
 - ❌ **Subscription plan UI** (view/upgrade + listing fee discounts)
 
@@ -355,8 +356,8 @@ Notes:
 ## Buyer
 
 ### Dashboard overview
-- ❌ **Buyer dashboard route** (no `frontend/src/app/dashboard/buyer/*` found)
-- ❌ **Active bids / watching / won awaiting payment / purchase history views**
+- ✅ **Buyer dashboard route**: `frontend/src/app/dashboard/buyer/page.tsx`
+  - Provides active bids, watchlist, won auctions awaiting payment, and recent purchase history panels that pull from the new `/buyer/dashboard` API.
 
 ### Browsing & discovery
 - ✅ **Browse auctions**: `frontend/src/app/auctions/page.tsx` (filters/search client-side)
@@ -367,7 +368,8 @@ Notes:
   - API exposes `reservePrice` and `currentPrice`, but UI indicator is not guaranteed everywhere.
 
 ### Watchlist
-- ❌ **Watchlist UI** (no routes/components found)
+- ✅ **Watchlist UI**
+  - Dashboard now surface the top watched auctions with current price and end time.
 - ❌ **Ending-soon alerts** (1h, 15m) tied to watchlist
 - ❌ **Quick-bid from watchlist**
 
@@ -376,11 +378,12 @@ Notes:
 - 🟨 **Buy It Now**
   - Backend model supports `buyItNowPrice` and bids have `is_buy_it_now`, but no explicit UI/API flow confirmed.
 - ✅ **Real-time bid updates**: Socket emits `bid:placed` (`backend/src/modules/auctions/auctions.controller.ts`)
-- 🟨 **Buyer-facing “winning/outbid” UX**
-  - Real-time mechanics exist; dedicated buyer dashboard/status indicators are missing.
+- ✅ **Buyer-facing “winning/outbid” UX**
+  - Dashboard now tags each active bid as winning or outbid.
 
 ### Winning & payment / escrow
-- ❌ **Won auctions section**
+- ✅ **Won auctions section**
+  - Buyer dashboard lists auctions requiring payment so buyers can settle the escrow window.
 - ❌ **Payment breakdown + PayChangu checkout**
 - ❌ **72h payment window and reminders**
 - ❌ **Escrow status tracking UI**
@@ -478,4 +481,3 @@ Notes:
 - ❌ **Buyer-facing dashboards + post-purchase flows** (largest remaining surface area)
 - 🟨 **SEO polish**: metadata exists for `/auctions`, `/auctions/[id]`, `/sell`, `/auth`, and `robots.ts`; add per-page metadata for remaining public pages as they’re added.
 - 🟨 **Consistency**: migrate remaining admin pages to React Query (disputes, notifications, config, system) for unified caching/refetch patterns.
-

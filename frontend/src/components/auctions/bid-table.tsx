@@ -19,14 +19,6 @@ interface BidTableProps {
 export function BidTable({ bids }: BidTableProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
 
-  if (bids.length === 0) {
-    return (
-      <p className="rounded-lg border p-4 text-sm" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)", color: "var(--app-muted)" }}>
-        No bids yet.
-      </p>
-    );
-  }
-
   const columns = useMemo<ColumnDef<Bid>[]>(
     () => [
       {
@@ -61,6 +53,14 @@ export function BidTable({ bids }: BidTableProps) {
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   });
+
+  if (bids.length === 0) {
+    return (
+      <p className="rounded-lg border p-4 text-sm" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)", color: "var(--app-muted)" }}>
+        No bids yet.
+      </p>
+    );
+  }
 
   return (
     <div className="overflow-hidden rounded-lg border" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>

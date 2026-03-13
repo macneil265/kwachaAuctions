@@ -75,6 +75,37 @@ const auctionIdSchema = z.object({
   id: z.string().uuid(),
 });
 
+const imageListSchema = z.array(z.string().url().refine(hasAllowedImageHost, "Image host is not allowed")).max(15);
+
+const updateAuctionSchema = z.object({
+  title: z.string().min(3).max(160).optional(),
+  description: z.string().min(10).max(10000).optional(),
+  category: z.enum(AUCTION_CATEGORIES).optional(),
+  images: imageListSchema.optional(),
+  startingPrice: z.number().int().positive().optional(),
+  reservePrice: z.number().int().positive().optional(),
+  buyItNowPrice: z.number().int().positive().optional(),
+  minBidIncrement: z.number().int().positive().optional(),
+  endTime: z.string().datetime().optional(),
+});
+
+const relistAuctionSchema = z.object({
+  title: z.string().min(3).max(160).optional(),
+  description: z.string().min(10).max(10000).optional(),
+  category: z.enum(AUCTION_CATEGORIES).optional(),
+  images: imageListSchema.optional(),
+  startingPrice: z.number().int().positive().optional(),
+  reservePrice: z.number().int().positive().optional(),
+  buyItNowPrice: z.number().int().positive().optional(),
+  minBidIncrement: z.number().int().positive().optional(),
+  endTime: z.string().datetime().optional(),
+});
+
+const reserveDecisionSchema = z.object({
+  decision: z.enum(["accept", "relist", "cancel"]),
+  reason: z.string().min(5).optional(),
+});
+
 const placeBidSchema = z.object({
   amount: z.number().int().positive(),
   maxAmount: z.number().int().positive().optional(),
@@ -242,6 +273,336 @@ export async function createAuction(req: Request, res: Response): Promise<void> 
   } catch (error) {
     logger.error("Create auction failed", error, { route: "/api/v1/auctions" });
     res.status(500).json({ status: "error", message: "Failed to create auction" });
+  }
+}
+
+function isAdminUser(req: Request): boolean {
+  return Array.isArray(req.user?.roles) && req.user.roles.includes("admin");
+}
+
+function buildAuctionUpdatePayload(data: z.infer<typeof updateAuctionSchema>): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (data.title) payload.title = data.title;
+  if (data.description) payload.description = data.description;
+  if (data.category) payload.category = data.category;
+  if (data.images) payload.images = data.images;
+  if (data.startingPrice !== undefined) {
+    payload.startingPrice = data.startingPrice;
+    payload.currentPrice = data.startingPrice;
+  }
+  if (data.reservePrice !== undefined) payload.reservePrice = data.reservePrice;
+  if (data.buyItNowPrice !== undefined) payload.buyItNowPrice = data.buyItNowPrice;
+  if (data.minBidIncrement !== undefined) payload.min_bid_increment = data.minBidIncrement;
+  if (data.endTime) {
+    const parsedEnd = new Date(data.endTime);
+    payload.end_time = parsedEnd;
+    payload.original_end_time = parsedEnd;
+  }
+  return payload;
+}
+
+function normalizeMetadata(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+const editableStatuses = new Set<AuctionStatus>(["draft", "pending_review", "rejected"]);
+const submissionStatuses = new Set<AuctionStatus>(["draft", "rejected"]);
+const relistableStatuses = new Set<AuctionStatus>(["ended", "reserve_not_met", "cancelled"]);
+
+export async function updateAuction(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
+  const parsedId = auctionIdSchema.safeParse(req.params);
+  if (!parsedId.success) {
+    res.status(400).json({ status: "error", message: "Invalid auction id", issues: parsedId.error.flatten() });
+    return;
+  }
+
+  const parsedBody = updateAuctionSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ status: "error", message: "Invalid request body", issues: parsedBody.error.flatten() });
+    return;
+  }
+
+  try {
+    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id }, select: { id: true, sellerId: true, status: true } });
+    if (!auction) {
+      res.status(404).json({ status: "error", message: "Auction not found" });
+      return;
+    }
+
+    const isAdmin = isAdminUser(req);
+    if (!isAdmin && auction.sellerId !== req.user.id) {
+      res.status(403).json({ status: "error", message: "Not authorized" });
+      return;
+    }
+
+    if (!isAdmin && !editableStatuses.has(auction.status as AuctionStatus)) {
+      res.status(400).json({ status: "error", message: "Listing cannot be edited in its current state" });
+      return;
+    }
+
+    const payload = buildAuctionUpdatePayload(parsedBody.data);
+    if (Object.keys(payload).length === 0) {
+      res.status(400).json({ status: "error", message: "No changes were provided" });
+      return;
+    }
+
+    const updated = await prisma.auction.update({
+      where: { id: auction.id },
+      data: payload as any,
+      include: {
+        seller: { select: { id: true, name: true } },
+        _count: { select: { bids: true } },
+      },
+    });
+
+    res.json({ status: "ok", data: { auction: toAuctionResponse(updated) } });
+  } catch (error) {
+    logger.error("Update auction failed", error, { route: "/api/v1/auctions/:id" });
+    res.status(500).json({ status: "error", message: "Failed to update auction" });
+  }
+}
+
+export async function deleteAuction(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
+  const parsedId = auctionIdSchema.safeParse(req.params);
+  if (!parsedId.success) {
+    res.status(400).json({ status: "error", message: "Invalid auction id", issues: parsedId.error.flatten() });
+    return;
+  }
+
+  try {
+    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id }, select: { id: true, sellerId: true, status: true } });
+    if (!auction) {
+      res.status(404).json({ status: "error", message: "Auction not found" });
+      return;
+    }
+
+    const isAdmin = isAdminUser(req);
+    if (!isAdmin && auction.sellerId !== req.user.id) {
+      res.status(403).json({ status: "error", message: "Not authorized" });
+      return;
+    }
+
+    if (!isAdmin && auction.status !== "draft" && auction.status !== "rejected") {
+      res.status(400).json({ status: "error", message: "Only draft or rejected listings can be deleted" });
+      return;
+    }
+
+    await prisma.auction.delete({ where: { id: parsedId.data.id } });
+    res.status(204).end();
+  } catch (error) {
+    logger.error("Delete auction failed", error, { route: "/api/v1/auctions/:id" });
+    res.status(500).json({ status: "error", message: "Failed to delete auction" });
+  }
+}
+
+export async function submitAuctionDraft(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
+  const parsedId = auctionIdSchema.safeParse(req.params);
+  if (!parsedId.success) {
+    res.status(400).json({ status: "error", message: "Invalid auction id", issues: parsedId.error.flatten() });
+    return;
+  }
+
+  try {
+    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id }, select: { id: true, sellerId: true, status: true } });
+    if (!auction) {
+      res.status(404).json({ status: "error", message: "Auction not found" });
+      return;
+    }
+
+    const isAdmin = isAdminUser(req);
+    if (!isAdmin && auction.sellerId !== req.user.id) {
+      res.status(403).json({ status: "error", message: "Not authorized" });
+      return;
+    }
+
+    if (!submissionStatuses.has(auction.status as AuctionStatus)) {
+      res.status(400).json({ status: "error", message: "Only drafts or rejected listings can be submitted" });
+      return;
+    }
+
+    const updated = await prisma.auction.update({
+      where: { id: auction.id },
+      data: {
+        status: "pending_review",
+        rejection_reason: null,
+      },
+      include: {
+        seller: { select: { id: true, name: true } },
+        _count: { select: { bids: true } },
+      },
+    });
+
+    res.json({ status: "ok", data: { auction: toAuctionResponse(updated) } });
+  } catch (error) {
+    logger.error("Submit auction failed", error, { route: "/api/v1/auctions/:id/submit" });
+    res.status(500).json({ status: "error", message: "Failed to submit listing" });
+  }
+}
+
+export async function relistAuction(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
+  const parsedId = auctionIdSchema.safeParse(req.params);
+  if (!parsedId.success) {
+    res.status(400).json({ status: "error", message: "Invalid auction id", issues: parsedId.error.flatten() });
+    return;
+  }
+
+  const parsedBody = relistAuctionSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ status: "error", message: "Invalid request body", issues: parsedBody.error.flatten() });
+    return;
+  }
+
+  try {
+    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id } });
+    if (!auction) {
+      res.status(404).json({ status: "error", message: "Auction not found" });
+      return;
+    }
+
+    if (!isAdminUser(req) && auction.sellerId !== req.user.id) {
+      res.status(403).json({ status: "error", message: "Not authorized" });
+      return;
+    }
+
+    if (!relistableStatuses.has(auction.status as AuctionStatus)) {
+      res.status(400).json({ status: "error", message: "Only ended, reserve-not-met, or cancelled auctions can be relisted" });
+      return;
+    }
+
+    const now = new Date();
+    let newEnd = parsedBody.data.endTime ? new Date(parsedBody.data.endTime) : new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+    if (newEnd.getTime() <= now.getTime()) {
+      res.status(400).json({ status: "error", message: "endTime must be in the future" });
+      return;
+    }
+
+    const metadataBase = normalizeMetadata(auction.metadata);
+    const relisted = await prisma.auction.create({
+      data: {
+        sellerId: req.user.id,
+        title: parsedBody.data.title ?? auction.title,
+        description: parsedBody.data.description ?? auction.description,
+        category: parsedBody.data.category ?? auction.category,
+        images: parsedBody.data.images ?? auction.images,
+        startingPrice: parsedBody.data.startingPrice ?? auction.startingPrice,
+        currentPrice: parsedBody.data.startingPrice ?? auction.startingPrice,
+        reservePrice: parsedBody.data.reservePrice ?? auction.reservePrice,
+        buyItNowPrice: parsedBody.data.buyItNowPrice ?? auction.buyItNowPrice,
+        min_bid_increment: parsedBody.data.minBidIncrement ?? auction.min_bid_increment,
+        end_time: newEnd,
+        original_end_time: newEnd,
+        status: "draft",
+        metadata: {
+          ...metadataBase,
+          relistedFrom: auction.id,
+          relistedAt: now.toISOString(),
+        },
+      },
+      include: {
+        seller: { select: { id: true, name: true } },
+        _count: { select: { bids: true } },
+      },
+    });
+
+    res.status(201).json({ status: "ok", data: { auction: toAuctionResponse(relisted) } });
+  } catch (error) {
+    logger.error("Relist auction failed", error, { route: "/api/v1/auctions/:id/relist" });
+    res.status(500).json({ status: "error", message: "Failed to relist auction" });
+  }
+}
+
+export async function decideReserve(req: Request, res: Response): Promise<void> {
+  if (!req.user) {
+    res.status(401).json({ status: "error", message: "Unauthorized" });
+    return;
+  }
+
+  const parsedId = auctionIdSchema.safeParse(req.params);
+  if (!parsedId.success) {
+    res.status(400).json({ status: "error", message: "Invalid auction id", issues: parsedId.error.flatten() });
+    return;
+  }
+
+  const parsedBody = reserveDecisionSchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ status: "error", message: "Invalid request body", issues: parsedBody.error.flatten() });
+    return;
+  }
+
+  try {
+    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id } });
+    if (!auction) {
+      res.status(404).json({ status: "error", message: "Auction not found" });
+      return;
+    }
+
+    if (!isAdminUser(req) && auction.sellerId !== req.user.id) {
+      res.status(403).json({ status: "error", message: "Not authorized" });
+      return;
+    }
+
+    if (auction.status !== "reserve_not_met") {
+      res.status(400).json({ status: "error", message: "Reserve decision can only be applied to auctions marked as reserve_not_met" });
+      return;
+    }
+
+    let nextStatus: AuctionStatus;
+    if (parsedBody.data.decision === "accept") {
+      nextStatus = "awaiting_payment";
+    } else if (parsedBody.data.decision === "relist") {
+      nextStatus = "draft";
+    } else {
+      nextStatus = "cancelled";
+    }
+
+    const metadataBase = normalizeMetadata(auction.metadata);
+    const updated = await prisma.auction.update({
+      where: { id: auction.id },
+      data: {
+        status: nextStatus,
+        metadata: {
+          ...metadataBase,
+          reserveDecision: {
+            decision: parsedBody.data.decision,
+            reason: parsedBody.data.reason ?? null,
+            actedAt: new Date().toISOString(),
+            actedBy: req.user.id,
+          },
+        },
+      },
+      include: {
+        seller: { select: { id: true, name: true } },
+        _count: { select: { bids: true } },
+      },
+    });
+
+    res.json({ status: "ok", data: { auction: toAuctionResponse(updated) } });
+  } catch (error) {
+    logger.error("Reserve decision failed", error, { route: "/api/v1/auctions/:id/reserve-decision" });
+    res.status(500).json({ status: "error", message: "Failed to apply reserve decision" });
   }
 }
 

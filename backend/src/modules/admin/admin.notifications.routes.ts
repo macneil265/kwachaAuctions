@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../auth/auth.middleware";
-import { broadcastNotification, listNotifications, sendTargetedNotification } from "./admin.notifications.controller";
+import { broadcastNotification, listNotifications, sendTargetedNotification, markNotificationRead } from "./admin.notifications.controller";
 
 export const adminNotificationsRouter = Router();
 
@@ -16,4 +16,8 @@ adminNotificationsRouter.post("/broadcast", (req, res) => {
 
 adminNotificationsRouter.post("/target", (req, res) => {
   sendTargetedNotification(req, res);
+});
+
+adminNotificationsRouter.patch("/:id/read", (req, res) => {
+  markNotificationRead(req, res);
 });

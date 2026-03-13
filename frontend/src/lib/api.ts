@@ -170,6 +170,31 @@ export interface CreateAuctionInput {
   buyItNowPrice?: number;
   minBidIncrement?: number;
   endTime: string;
+  status?: "draft" | "pending_review";
+}
+
+export interface UpdateAuctionInput {
+  title?: string;
+  description?: string;
+  category?: CreateAuctionInput["category"];
+  images?: string[];
+  startingPrice?: number;
+  reservePrice?: number;
+  buyItNowPrice?: number;
+  minBidIncrement?: number;
+  endTime?: string;
+}
+
+export interface RelistAuctionInput {
+  title?: string;
+  description?: string;
+  category?: CreateAuctionInput["category"];
+  images?: string[];
+  startingPrice?: number;
+  reservePrice?: number;
+  buyItNowPrice?: number;
+  minBidIncrement?: number;
+  endTime?: string;
 }
 
 export interface AuthUser {
@@ -938,6 +963,101 @@ export async function createAuction(params: { input: CreateAuctionInput; accessT
   const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
   if (!response.ok || payload.status === "error") {
     const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Create auction failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data.auction;
+}
+
+export async function updateAuction(params: { id: string; input: UpdateAuctionInput; accessToken: string }): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.id}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(params.input),
+  });
+
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Update auction failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data.auction;
+}
+
+export async function deleteAuction(params: { id: string; accessToken: string }): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.id}`, {
+    method: "DELETE",
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
+
+  if (response.status === 204) {
+    return;
+  }
+
+  const payload = (await response.json()) as ApiOk<null> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Delete failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+}
+
+export async function submitAuctionDraft(params: { id: string; accessToken: string }): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.id}/submit`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
+
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Submit failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data.auction;
+}
+
+export async function relistAuction(params: { id: string; input?: RelistAuctionInput; accessToken: string }): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.id}/relist`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(params.input ?? {}),
+  });
+
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Relist failed";
+    const errorData = payload.status === "error" ? payload.data : undefined;
+    throw new ApiRequestError(errorMessage, response.status, errorData);
+  }
+
+  return payload.data.auction;
+}
+
+export async function decideReserve(params: { id: string; decision: "accept" | "relist" | "cancel"; reason?: string; accessToken: string }): Promise<Auction> {
+  const response = await fetchWithSession(`${API_BASE_URL}/auctions/${params.id}/reserve-decision`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ decision: params.decision, reason: params.reason }),
+  });
+
+  const payload = (await response.json()) as ApiOk<{ auction: Auction }> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    const errorMessage = payload.status === "error" ? payload.message : payload.message ?? "Action failed";
     const errorData = payload.status === "error" ? payload.data : undefined;
     throw new ApiRequestError(errorMessage, response.status, errorData);
   }

@@ -517,7 +517,7 @@ export default function AdminFinancePage() {
                       <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
                       <YAxis stroke="#94a3b8" fontSize={11} />
                       <Tooltip />
-                      <Bar dataKey="gross" fill="#7bc2f2" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="gross" fill="var(--chart-purple)" radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
@@ -538,7 +538,7 @@ export default function AdminFinancePage() {
                       <XAxis dataKey="name" stroke="#94a3b8" fontSize={11} />
                       <YAxis stroke="#94a3b8" fontSize={11} />
                       <Tooltip />
-                      <Bar dataKey="gross" fill="#4ea1d3" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="gross" fill="var(--chart-blue)" radius={[6, 6, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
@@ -555,12 +555,12 @@ export default function AdminFinancePage() {
                 <div className="admin-chart-empty">{revenueLoading ? "Loading…" : "No data"}</div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={revenueDaily} margin={{ left: 10, right: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.25)" />
-                    <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} />
-                    <YAxis stroke="#94a3b8" fontSize={11} />
-                    <Tooltip />
-                    <Line type="monotone" dataKey="gross" stroke="#7bc2f2" strokeWidth={2} dot={false} />
+                    <LineChart data={revenueDaily} margin={{ left: 10, right: 10 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148, 163, 184, 0.25)" />
+                      <XAxis dataKey="date" stroke="#94a3b8" fontSize={11} />
+                      <YAxis stroke="#94a3b8" fontSize={11} />
+                      <Tooltip />
+                      <Line type="monotone" dataKey="gross" stroke="var(--chart-green)" strokeWidth={2} dot={false} />
                   </LineChart>
                 </ResponsiveContainer>
               )}
@@ -569,7 +569,7 @@ export default function AdminFinancePage() {
         </div>
       </motion.div>
 
-      <motion.div className="admin-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
+      <motion.div className="admin-card" id="transactions" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
         <div className="admin-section" style={{ gap: 10 }}>
           <div className="flex items-center justify-between gap-4">
             <div className="admin-header-left" style={{ gap: 2 }}>
@@ -648,7 +648,7 @@ export default function AdminFinancePage() {
         )}
       </motion.div>
 
-      <motion.div className="admin-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
+      <motion.div className="admin-card" id="escrow" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
         <div className="admin-section" style={{ gap: 10 }}>
           <div className="admin-header-left" style={{ gap: 2 }}>
             <div className="admin-page-kicker">Escrow records</div>
@@ -694,7 +694,7 @@ export default function AdminFinancePage() {
         )}
       </motion.div>
 
-      <motion.div className="admin-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
+      <motion.div className="admin-card" id="payouts" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
         <div className="admin-section" style={{ gap: 10 }}>
           <div className="admin-header-left" style={{ gap: 2 }}>
             <div className="admin-page-kicker">Payouts</div>
