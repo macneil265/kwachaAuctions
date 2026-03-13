@@ -6,7 +6,8 @@ import { Activity, AlertTriangle, Cloud, Database, ShieldCheck, Wifi } from "luc
 
 type Health = { status: string; message?: string; detail?: string };
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
+const envApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_URL;
+const API_BASE = envApiBaseUrl ?? "http://localhost:4000/api/v1";
 const HEALTH_API = API_BASE.replace(/\/api\/v1$/, "");
 
 export default function AdminSystemPage() {

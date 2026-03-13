@@ -8,7 +8,8 @@ function toOrigin(value: string | undefined, fallback: string): string {
   }
 }
 
-const apiOrigin = toOrigin(process.env.NEXT_PUBLIC_API_BASE_URL, "http://localhost:4000/api/v1");
+const envApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_URL;
+const apiOrigin = toOrigin(envApiBaseUrl, "http://localhost:4000/api/v1");
 const socketOrigin = toOrigin(process.env.NEXT_PUBLIC_SOCKET_URL, "http://localhost:4000");
 const socketWsOrigin = socketOrigin.replace(/^http/, "ws");
 const isProduction = process.env.NODE_ENV === "production";

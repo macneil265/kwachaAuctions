@@ -1,6 +1,7 @@
 import type { Auction, Bid, PaginatedResponse } from "@/types/auction";
 
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
+const envApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_URL;
+export const API_BASE_URL = envApiBaseUrl ?? "http://localhost:4000/api/v1";
 type NextRequestInit = RequestInit & { next?: { revalidate?: number } };
 
 export type ApiOk<T> = {
@@ -418,7 +419,7 @@ export async function fetchAdminTransactions(params: {
   if (params.q) search.set("q", params.q);
   if (params.from) search.set("from", params.from);
   if (params.to) search.set("to", params.to);
-  return apiGet<{ items: Array<any>; pagination: PaginatedResponse<any>["pagination"] }>(`/admin/finance/transactions?${search.toString()}`, { cache: "no-store" });
+  return apiGet<{ items: Array<unknown>; pagination: PaginatedResponse<unknown>["pagination"] }>(`/admin/finance/transactions?${search.toString()}`, { cache: "no-store" });
 }
 
 export async function fetchAdminEscrowRecords(params: { page?: number; limit?: number; status?: string }) {
@@ -426,7 +427,7 @@ export async function fetchAdminEscrowRecords(params: { page?: number; limit?: n
   if (params.page) search.set("page", String(params.page));
   if (params.limit) search.set("limit", String(params.limit));
   if (params.status) search.set("status", params.status);
-  return apiGet<{ items: Array<any>; pagination: PaginatedResponse<any>["pagination"] }>(`/admin/finance/escrow?${search.toString()}`, { cache: "no-store" });
+  return apiGet<{ items: Array<unknown>; pagination: PaginatedResponse<unknown>["pagination"] }>(`/admin/finance/escrow?${search.toString()}`, { cache: "no-store" });
 }
 
 export async function fetchAdminPayouts(params: { page?: number; limit?: number; status?: string; q?: string; from?: string; to?: string }) {
@@ -437,7 +438,7 @@ export async function fetchAdminPayouts(params: { page?: number; limit?: number;
   if (params.q) search.set("q", params.q);
   if (params.from) search.set("from", params.from);
   if (params.to) search.set("to", params.to);
-  return apiGet<{ items: Array<any>; pagination: PaginatedResponse<any>["pagination"] }>(`/admin/finance/payouts?${search.toString()}`, { cache: "no-store" });
+  return apiGet<{ items: Array<unknown>; pagination: PaginatedResponse<unknown>["pagination"] }>(`/admin/finance/payouts?${search.toString()}`, { cache: "no-store" });
 }
 
 export async function triggerAdminPayout(id: string) {
@@ -445,7 +446,7 @@ export async function triggerAdminPayout(id: string) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
   });
-  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  const payload = (await response.json()) as ApiOk<unknown> | ApiError;
   if (!response.ok || payload.status === "error") {
     throw new ApiRequestError(payload.message ?? "Trigger failed", response.status, payload.status === "error" ? payload.data : undefined);
   }
@@ -458,7 +459,7 @@ export async function releaseAdminEscrow(id: string, reason?: string) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
   });
-  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  const payload = (await response.json()) as ApiOk<unknown> | ApiError;
   if (!response.ok || payload.status === "error") {
     throw new ApiRequestError(payload.message ?? "Release failed", response.status, payload.status === "error" ? payload.data : undefined);
   }
@@ -471,7 +472,7 @@ export async function refundAdminTransaction(id: string, reason: string, amount?
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason, amount }),
   });
-  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  const payload = (await response.json()) as ApiOk<unknown> | ApiError;
   if (!response.ok || payload.status === "error") {
     throw new ApiRequestError(payload.message ?? "Refund failed", response.status, payload.status === "error" ? payload.data : undefined);
   }
