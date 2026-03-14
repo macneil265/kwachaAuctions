@@ -4,17 +4,44 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate, formatRelativeTime } from "@/lib/format";
-import { fetchBuyerDashboard, type BuyerDashboardResponse } from "@/lib/api-buyer";
+import {
+  confirmBuyerEscrowReceipt,
+  fetchBuyerDashboard,
+  initiateBuyerPayment,
+  type BuyerDashboardResponse,
+  type BuyerPurchaseRecord,
+} from "@/lib/api-buyer";
 import "./buyer-dashboard.css";
 
 function describeStatus(isWinning: boolean) {
   return isWinning ? "Winning" : "Outbid";
 }
 
+function getEscrowBadgeVariant(status?: string | null): "success" | "warning" | "muted" {
+  switch (status) {
+    case "held":
+    case "disputed":
+      return "warning";
+    case "released":
+      return "success";
+    default:
+      return "muted";
+  }
+}
+
+function formatEscrowLabel(status?: string | null) {
+  if (!status) return "Awaiting escrow";
+  return status.replace(/_/g, " ");
+}
+
 export default function BuyerDashboardPage() {
   const [dashboard, setDashboard] = useState<BuyerDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [paymentLoading, setPaymentLoading] = useState<Record<string, boolean>>({});
+  const [paymentErrors, setPaymentErrors] = useState<Record<string, string>>({});
+  const [confirmLoading, setConfirmLoading] = useState<Record<string, boolean>>({});
+  const [confirmErrors, setConfirmErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -41,6 +68,59 @@ export default function BuyerDashboardPage() {
       cancelled = true;
     };
   }, []);
+
+  async function handlePayNow(auctionId: string) {
+    setPaymentLoading((prev) => ({ ...prev, [auctionId]: true }));
+    setPaymentErrors((prev) => ({ ...prev, [auctionId]: "" }));
+    try {
+      const session = await initiateBuyerPayment(auctionId);
+      window.location.assign(session.checkoutUrl);
+    } catch (err) {
+      setPaymentErrors((prev) => ({
+        ...prev,
+        [auctionId]: err instanceof Error ? err.message : "Unable to start payment",
+      }));
+    } finally {
+      setPaymentLoading((prev) => ({ ...prev, [auctionId]: false }));
+    }
+  }
+
+  async function handleConfirmReceipt(txn: BuyerPurchaseRecord) {
+    if (!txn.escrow?.id) return;
+    const escrowId = txn.escrow.id;
+    setConfirmLoading((prev) => ({ ...prev, [escrowId]: true }));
+    setConfirmErrors((prev) => ({ ...prev, [escrowId]: "" }));
+    try {
+      await confirmBuyerEscrowReceipt(escrowId);
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              recentPurchases: prev.recentPurchases.map((item) =>
+                item.id === txn.id
+                  ? {
+                      ...item,
+                      escrow: item.escrow
+                        ? {
+                            ...item.escrow,
+                            confirmedAt: new Date().toISOString(),
+                          }
+                        : null,
+                    }
+                  : item,
+              ),
+            }
+          : prev,
+      );
+    } catch (err) {
+      setConfirmErrors((prev) => ({
+        ...prev,
+        [escrowId]: err instanceof Error ? err.message : "Unable to confirm receipt",
+      }));
+    } finally {
+      setConfirmLoading((prev) => ({ ...prev, [escrowId]: false }));
+    }
+  }
 
   const stats = useMemo(() => {
     return [
@@ -175,6 +255,7 @@ export default function BuyerDashboardPage() {
                   <th>Current price</th>
                   <th>Status</th>
                   <th>Ends</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -190,6 +271,14 @@ export default function BuyerDashboardPage() {
                       <span className="buyer-badge buyer-badge-success">Awaiting payment</span>
                     </td>
                     <td>{auction.endTime ? formatDate(auction.endTime) : "—"}</td>
+                    <td>
+                      <div className="buyer-action-cell">
+                        <Button size="xs" onClick={() => handlePayNow(auction.id)} disabled={Boolean(paymentLoading[auction.id])}>
+                          {paymentLoading[auction.id] ? "Starting payment…" : "Pay via PayChangu"}
+                        </Button>
+                        {paymentErrors[auction.id] ? <div className="buyer-payment-error">{paymentErrors[auction.id]}</div> : null}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -215,12 +304,16 @@ export default function BuyerDashboardPage() {
                   <th>Transaction</th>
                   <th>Amount</th>
                   <th>Status</th>
+                  <th>Escrow</th>
+                  <th>Payment</th>
                   <th>Date</th>
                 </tr>
               </thead>
               <tbody>
-                {purchases.map((txn) => (
-                  <tr key={txn.id}>
+                {purchases.map((txn) => {
+                  const auctionHref = txn.auction ? `/auctions/${txn.auction.id}?handover=true` : null;
+                  return (
+                    <tr key={txn.id}>
                     <td>
                       {txn.auction ? (
                         <Link href={`/auctions/${txn.auction.id}`} className="buyer-link">
@@ -236,9 +329,80 @@ export default function BuyerDashboardPage() {
                         {txn.status ?? "pending"}
                       </span>
                     </td>
+                    <td>
+                      {txn.escrow ? (
+                        <>
+                          <span className={`buyer-badge buyer-badge-${getEscrowBadgeVariant(txn.escrow.status)}`}>
+                            {formatEscrowLabel(txn.escrow.status)}
+                          </span>
+                          {txn.escrow.handoverDeadline ? (
+                            <div className="buyer-escrow-meta">Deadline {formatDate(txn.escrow.handoverDeadline)}</div>
+                          ) : null}
+                          {txn.escrow.confirmedAt ? (
+                            <div className="buyer-escrow-meta">Receipt confirmed {formatRelativeTime(txn.escrow.confirmedAt)}</div>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="buyer-badge buyer-badge-muted">Not tracked</span>
+                      )}
+                    </td>
+                    <td>
+                      <div className="buyer-purchase-breakdown">
+                        <div className="buyer-purchase-line">
+                          <span>Gross</span>
+                          <strong>{formatCurrency(txn.grossAmount)}</strong>
+                        </div>
+                        <div className="buyer-purchase-line">
+                          <span>Commission</span>
+                          <strong>{formatCurrency(txn.commissionAmount ?? 0)}</strong>
+                        </div>
+                        <div className="buyer-purchase-line">
+                          <span>Net</span>
+                          <strong>{formatCurrency(txn.netAmount)}</strong>
+                        </div>
+                      </div>
+                      {txn.escrow?.status === "released" ? (
+                        <div className="buyer-handover-note">
+                          <p>
+                            Chat and handover coordination unlock once escrow is released. Coordinate delivery with the seller, then confirm receipt when you are satisfied.
+                          </p>
+                          <div className="buyer-handover-actions">
+                            {auctionHref ? (
+                              <Link href={auctionHref} className="buyer-handover-link">
+                                View handover board
+                              </Link>
+                            ) : (
+                              <span className="buyer-handover-link">Handover board will be visible here.</span>
+                            )}
+                            <Link href="/dashboard/buyer/handovers" className="buyer-handover-link">
+                              Open post-purchase hub
+                            </Link>
+                          </div>
+                        </div>
+                      ) : null}
+                      {txn.escrow?.status === "released" && !txn.escrow.confirmedAt ? (
+                        <div className="buyer-action-cell">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            onClick={() => handleConfirmReceipt(txn)}
+                            disabled={Boolean(confirmLoading[txn.escrow.id])}
+                          >
+                            {confirmLoading[txn.escrow.id] ? "Confirming…" : "Confirm receipt"}
+                          </Button>
+                          <div className="buyer-confirm-note">Funds will be released to the seller.</div>
+                          {confirmErrors[txn.escrow.id] ? (
+                            <div className="buyer-confirm-error">{confirmErrors[txn.escrow.id]}</div>
+                          ) : null}
+                        </div>
+                      ) : txn.escrow?.confirmedAt ? (
+                        <div className="buyer-confirm-note">Receipt confirmed</div>
+                      ) : null}
+                    </td>
                     <td>{txn.createdAt ? formatRelativeTime(txn.createdAt) : "—"}</td>
                   </tr>
-                ))}
+                );
+              })}
               </tbody>
             </table>
           </div>

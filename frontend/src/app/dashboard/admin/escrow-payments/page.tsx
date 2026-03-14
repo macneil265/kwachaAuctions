@@ -92,9 +92,10 @@ export default function AdminEscrowPaymentsPage() {
       ) : null}
 
       {loading || !data ? (
-        <p className="font-ui text-sm" style={{ color: "var(--app-muted)" }}>
-          Loading escrow/payment overview...
-        </p>
+        <div className="flex items-center gap-2 font-ui text-sm" style={{ color: "var(--app-muted)" }}>
+          <span className="inline-spinner" />
+          <span>Syncing escrow and payout overview</span>
+        </div>
       ) : (
         <>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">

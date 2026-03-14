@@ -1091,6 +1091,11 @@ export async function getAuctions(params?: {
   status?: string;
   category?: string;
   sellerId?: string;
+  priceMin?: number;
+  priceMax?: number;
+  location?: string;
+  endingSoon?: boolean;
+  newlyListed?: boolean;
 }): Promise<PaginatedResponse<Auction>> {
   const query = new URLSearchParams();
   if (params?.page) query.set("page", String(params.page));
@@ -1098,6 +1103,11 @@ export async function getAuctions(params?: {
   if (params?.status) query.set("status", params.status);
   if (params?.category) query.set("category", params.category);
   if (params?.sellerId) query.set("sellerId", params.sellerId);
+  if (params?.priceMin !== undefined) query.set("priceMin", String(params.priceMin));
+  if (params?.priceMax !== undefined) query.set("priceMax", String(params.priceMax));
+  if (params?.location) query.set("location", params.location);
+  if (params?.endingSoon) query.set("endingSoon", "true");
+  if (params?.newlyListed) query.set("newlyListed", "true");
 
   const suffix = query.size ? `?${query.toString()}` : "";
   return apiGet<PaginatedResponse<Auction>>(`/auctions${suffix}`, {

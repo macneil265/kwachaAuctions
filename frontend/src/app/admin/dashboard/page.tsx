@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
@@ -428,6 +429,44 @@ export default function AdminDashboardPage() {
           </div>
         </motion.div>
       </div>
+
+      <motion.div
+        className="admin-card"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+      >
+        <div className="admin-header-left">
+          <div className="admin-page-kicker">Escrow follow-up</div>
+          <div className="admin-feed-meta">PayChangu release events</div>
+        </div>
+        <p>
+          Track held, released, and disputed escrow records and surface follow-up actions for the handover squad when
+          PayChangu confirms payment.
+        </p>
+        <div className="admin-escrow-summary">
+          <div className="admin-escrow-item">
+            <span className="admin-escrow-label">Held</span>
+            <strong>{finance?.summary?.escrowHeld ?? 0}</strong>
+          </div>
+          <div className="admin-escrow-item">
+            <span className="admin-escrow-label">Released</span>
+            <strong>{finance?.summary?.escrowReleased ?? 0}</strong>
+          </div>
+          <div className="admin-escrow-item">
+            <span className="admin-escrow-label">Disputed</span>
+            <strong>{finance?.summary?.escrowDisputed ?? 0}</strong>
+          </div>
+        </div>
+        <div className="admin-escrow-actions">
+          <Link href="/admin/dashboard/escrow-payments" className="admin-escrow-link">
+            Review escrow ledger
+          </Link>
+          <Link href="/admin/dashboard/escrow-payments#transactions" className="admin-escrow-link">
+            Inspect related transactions
+          </Link>
+        </div>
+      </motion.div>
 
       <motion.div
         className="admin-card"

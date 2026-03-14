@@ -549,6 +549,70 @@
   padding-top: 6px;
 }
 
+.seller-handover-panel {
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 10px;
+  background: var(--app-surface);
+  padding: 16px;
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seller-handover-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.seller-handover-label {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+}
+
+.seller-handover-count {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.seller-handover-note {
+  font-size: 12px;
+  color: var(--app-muted);
+  margin: 0;
+}
+
+.seller-handover-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.seller-handover-link {
+  font-size: 12px;
+  color: var(--color-info);
+  font-weight: 500;
+}
+
+.seller-message {
+  color: var(--app-muted);
+}
+
+.seller-message--muted {
+  color: var(--app-muted);
+}
+
+.seller-message--warning {
+  color: var(--color-warning);
+}
+
+.seller-message--danger {
+  color: var(--color-danger);
+}
+
 .seller-profile-section {
   border-top: 1px solid var(--app-border);
   border-radius: 16px;

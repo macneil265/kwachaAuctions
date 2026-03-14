@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ApiRequestError, getAdminAnalyticsOverview, type AdminAnalyticsOverview } from "@/lib/api";
 import { hasStoredSession } from "@/lib/auth-storage";
+import { AdminSkeletonRow } from "@/components/ui/skeleton";
 
 export default function AdminAnalyticsPage() {
   const [data, setData] = useState<AdminAnalyticsOverview | null>(null);
@@ -40,9 +41,11 @@ export default function AdminAnalyticsPage() {
       ) : null}
 
       {loading || !data ? (
-        <p className="font-ui text-sm" style={{ color: "var(--app-muted)" }}>
-          Loading analytics overview...
-        </p>
+        <div className="space-y-2">
+          <AdminSkeletonRow />
+          <AdminSkeletonRow />
+          <AdminSkeletonRow />
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard label="Total Users" value={String(data.summary.totalUsers)} />

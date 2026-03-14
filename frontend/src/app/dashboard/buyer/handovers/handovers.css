@@ -1,0 +1,325 @@
+.buyer-handover-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.buyer-handover-hero {
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  padding: 24px;
+  background: var(--app-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.buyer-handover-kicker {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.buyer-handover-hero h1 {
+  margin: 0;
+  font-size: 26px;
+  color: var(--app-text);
+}
+
+.buyer-handover-hero p {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+
+.buyer-handover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+}
+
+.buyer-handover-card {
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--app-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-handover-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.buyer-handover-card-title {
+  margin: 0;
+  font-size: 18px;
+  color: var(--app-text);
+}
+
+.buyer-handover-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--app-muted);
+  background: var(--app-bg);
+}
+
+.buyer-handover-chip--released {
+  color: var(--color-success);
+  border-color: var(--color-success);
+  background: var(--color-success-muted);
+}
+
+.buyer-handover-chip--held {
+  color: var(--color-warning);
+  border-color: var(--color-warning);
+  background: var(--color-warning-muted);
+}
+
+.buyer-handover-chip--confirmed {
+  color: var(--color-success);
+  border-color: var(--color-success);
+  background: var(--color-success-muted);
+}
+
+.buyer-handover-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-handover-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--app-border);
+}
+
+.buyer-handover-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.buyer-handover-step-bullet {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 2px solid var(--app-border);
+  margin-top: 2px;
+}
+
+.buyer-handover-step-bullet--active {
+  border-color: var(--color-success);
+}
+
+.buyer-handover-step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.buyer-handover-step-label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--app-text);
+}
+
+.buyer-handover-step-meta {
+  margin: 0;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.buyer-handover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.buyer-handover-link {
+  font-size: 12px;
+  color: var(--app-accent);
+  text-decoration: underline;
+}
+
+.buyer-handover-contact {
+  font-size: 12px;
+  color: var(--app-muted);
+  border-top: 1px solid var(--app-border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.buyer-handover-contact strong {
+  color: var(--app-text);
+}
+
+.buyer-handover-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.buyer-handover-note {
+  font-size: 12px;
+  color: var(--app-muted);
+  border-top: 1px solid var(--app-border);
+  padding-top: 8px;
+}
+
+.buyer-handover-error {
+  border: 1px solid var(--color-danger-muted);
+  background: var(--color-danger-muted);
+  color: var(--color-danger);
+  padding: 12px;
+  border-radius: 10px;
+}
+
+.buyer-handover-empty {
+  border: 1px dashed var(--app-border);
+  border-radius: 12px;
+  padding: 30px;
+  text-align: center;
+  color: var(--app-muted);
+}
+
+.buyer-handover-spinner {
+  border: 1px dashed var(--app-border);
+  border-radius: 12px;
+  padding: 30px;
+  display: flex;
+  justify-content: center;
+  background: var(--app-surface);
+}
+
+.buyer-handover-chat {
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--app-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.buyer-handover-chat-label {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+}
+
+.buyer-handover-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.buyer-handover-message {
+  border-radius: 10px;
+  border: 1px solid var(--app-border);
+  padding: 10px;
+  background: var(--app-bg);
+}
+
+.buyer-handover-message--self {
+  border-color: var(--color-success);
+  background: var(--color-success-muted);
+  align-self: flex-end;
+}
+
+.buyer-handover-message-author {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+}
+
+.buyer-handover-message-content {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--app-text);
+}
+
+.buyer-handover-message-time {
+  font-size: 10px;
+  color: var(--app-muted);
+}
+
+.buyer-handover-message-empty {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+
+.buyer-handover-message-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.buyer-handover-textarea {
+  width: 100%;
+  min-height: 70px;
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--app-surface);
+  color: var(--app-text);
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.buyer-handover-message-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.buyer-handover-dispute {
+  border: 1px dashed var(--app-border);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--app-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.buyer-handover-dispute-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.buyer-handover-dispute-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.buyer-handover-dispute-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-info);
+}

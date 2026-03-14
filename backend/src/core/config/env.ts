@@ -38,6 +38,13 @@ const envSchema = z.object({
   OAUTH_FACEBOOK_CLIENT_ID: optionalString,
   OAUTH_FACEBOOK_CLIENT_SECRET: optionalString,
   OAUTH_FACEBOOK_REDIRECT_URI: optionalString,
+  PAYCHANGU_API_URL: z.string().url().default("https://api.paychangu.com"),
+  PAYCHANGU_API_KEY: optionalString,
+  PAYCHANGU_SECRET_KEY: optionalString,
+  PAYCHANGU_WEBHOOK_SECRET: optionalString,
+  PAYCHANGU_CHECKOUT_URL: optionalString,
+  PAYCHANGU_RETURN_URL: optionalString,
+  ESCROW_RELEASE_WINDOW_HOURS: z.coerce.number().int().min(1).max(168).optional(),
   DB_IP_FAMILY: z
     .preprocess((value) => {
       if (typeof value === "string" && value.trim() === "") {
@@ -78,6 +85,32 @@ const envSchema = z.object({
         message: "JWT_REFRESH_SECRET is required",
         path: ["JWT_REFRESH_SECRET"],
       });
+    }
+
+    if (data.PAYCHANGU_RETURN_URL && !data.PAYCHANGU_CHECKOUT_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "PAYCHANGU_CHECKOUT_URL is required when PAYCHANGU_RETURN_URL is provided",
+        path: ["PAYCHANGU_CHECKOUT_URL"],
+      });
+    }
+
+    if (data.PAYCHANGU_CHECKOUT_URL) {
+      const hasSecret = Boolean(data.PAYCHANGU_SECRET_KEY ?? data.PAYCHANGU_API_KEY);
+      if (!hasSecret) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "PAYCHANGU_SECRET_KEY or PAYCHANGU_API_KEY is required when PAYCHANGU_CHECKOUT_URL is defined",
+          path: ["PAYCHANGU_SECRET_KEY"],
+        });
+      }
+      if (!data.PAYCHANGU_WEBHOOK_SECRET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "PAYCHANGU_WEBHOOK_SECRET is required when PayChangu checkout is enabled",
+          path: ["PAYCHANGU_WEBHOOK_SECRET"],
+        });
+      }
     }
 
     const oauthConfigured = Boolean(

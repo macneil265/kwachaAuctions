@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Activity, BarChart3, PieChart, Users } from "lucide-react";
 import { getAdminAnalyticsOverview } from "@/lib/api";
+import { AdminSkeletonRow } from "@/components/ui/skeleton";
 
 export default function AdminAnalyticsPage() {
   const {
@@ -24,7 +25,12 @@ export default function AdminAnalyticsPage() {
           <div className="admin-page-kicker">Analytics</div>
           <div className="admin-page-title">Platform overview</div>
           {isError ? <div className="admin-feed-meta">Analytics not available yet.</div> : null}
-          {isLoading ? <div className="admin-feed-meta">Loading analytics…</div> : null}
+          {isLoading ? (
+            <div className="admin-feed-meta flex flex-col gap-1">
+              <AdminSkeletonRow />
+              <AdminSkeletonRow />
+            </div>
+          ) : null}
         </div>
       </div>
 

@@ -238,6 +238,7 @@ export default function SellerDashboardPage() {
   const user = useMemo(() => getStoredUser(), []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [hasMounted, setHasMounted] = useState(false);
   const [listings, setListings] = useState<Auction[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<ListingStatusFilter>("all");
@@ -309,6 +310,10 @@ export default function SellerDashboardPage() {
   useEffect(() => {
     loadListings();
   }, [loadListings]);
+
+  useEffect(() => {
+    setHasMounted(true);
+  }, []);
 
   const loadFinance = useCallback(async () => {
     if (!user?.id) {
@@ -489,6 +494,12 @@ export default function SellerDashboardPage() {
     });
     return counts;
   }, [listings]);
+
+  const arrangingHandoverCount = useMemo(
+    () => listings.filter((item) => item.status === "arranging_handover").length,
+    [listings],
+  );
+  const escrowHeldCount = useMemo(() => listings.filter((item) => item.status === "escrow_held").length, [listings]);
 
   const financeTransactions = finance?.transactions ?? [];
   const escrowRecords = finance?.escrowRecords ?? [];
@@ -1091,7 +1102,7 @@ export default function SellerDashboardPage() {
               )}
             </div>
           </div>
-            <div className="seller-finance-panel">
+            <div id="escrow-records" className="seller-finance-panel">
               <div className="seller-finance-panel-title">Escrow records</div>
               <div className="seller-finance-table-wrapper">
                 {financeLoading && escrowRecords.length === 0 ? (
@@ -1278,6 +1289,22 @@ export default function SellerDashboardPage() {
               <p className="seller-metric-note">{overview ? formatCurrency(overview.pendingEscrowAmount) : "—"}</p>
             </div>
           </div>
+          <div className="seller-handover-panel">
+            <div className="seller-handover-header">
+              <p className="seller-handover-label">Post-purchase readiness</p>
+              <p className="seller-handover-count">
+                {arrangingHandoverCount} auction{arrangingHandoverCount === 1 ? "" : "s"} arranging handover
+              </p>
+            </div>
+            <p className="seller-handover-note">
+              {escrowHeldCount} auction{escrowHeldCount === 1 ? "" : "s"} still have escrow held. PayChangu webhook releases escrow automatically so you can coordinate handover once the funds clear.
+            </p>
+            <div className="seller-handover-actions">
+              <a href="#escrow-records" className="seller-handover-link">
+                Review escrow activity
+              </a>
+            </div>
+          </div>
           <div className="seller-chart-panel">
             <div className="seller-chart-header">
               <p className="seller-chart-title">Monthly earnings</p>
@@ -1435,8 +1462,8 @@ export default function SellerDashboardPage() {
           </select>
         </div>
 
-        {!user?.id ? (
-          <p className="px-5 py-4 text-sm" style={{ color: "var(--app-muted)" }}>
+        {hasMounted && !user?.id ? (
+          <p className="seller-message seller-message--muted px-5 py-4 text-sm">
             <Link href="/auth?next=/dashboard/seller" className="underline">
               Sign in
             </Link>{" "}
@@ -1444,29 +1471,23 @@ export default function SellerDashboardPage() {
           </p>
         ) : null}
 
-        {user?.id && !canManageListings ? (
-          <p className="px-5 py-4 text-sm" style={{ color: "var(--color-warning)" }}>
+        {hasMounted && user?.id && !canManageListings ? (
+          <p className="seller-message seller-message--warning px-5 py-4 text-sm">
             Your current account is not a seller/admin. Register or sign in with a seller/admin account to manage listings.
           </p>
         ) : null}
 
         {error ? (
-          <p className="px-5 py-4 text-sm" style={{ color: "var(--color-danger)" }}>
-            {error}
-          </p>
+          <p className="seller-message seller-message--danger px-5 py-4 text-sm">{error}</p>
         ) : null}
 
         {loading ? (
-          <p className="px-5 py-4 text-sm" style={{ color: "var(--app-muted)" }}>
-            Loading listings...
-          </p>
+          <p className="seller-message seller-message--muted px-5 py-4 text-sm">Loading listings...</p>
         ) : null}
 
         {!loading && user?.id && canManageListings ? (
           filtered.length === 0 ? (
-            <p className="px-5 py-4 text-sm" style={{ color: "var(--app-muted)" }}>
-              No listings found.
-            </p>
+            <p className="seller-message seller-message--muted px-5 py-4 text-sm">No listings found.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="min-w-full text-sm">

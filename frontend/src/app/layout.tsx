@@ -6,6 +6,7 @@ import { QueryProvider } from "@/components/providers/query-provider";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/app-shell";
+import { NProgressRouter } from "@/components/layout/nprogress-router";
 
 const dmSans = DM_Sans({ subsets: ["latin"], variable: "--font-dm-sans", weight: ["400", "500", "600", "700"] });
 const montserrat = Montserrat({ subsets: ["latin"], variable: "--font-montserrat", weight: ["500", "600", "700", "800"] });
@@ -29,6 +30,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     >
       <body suppressHydrationWarning className="antialiased">
         <QueryProvider>
+          <NProgressRouter />
           <AppShell>{children}</AppShell>
         </QueryProvider>
         <AppToaster />

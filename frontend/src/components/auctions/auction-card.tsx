@@ -39,6 +39,7 @@ export function AuctionCard({ auction }: AuctionCardProps) {
   const effectiveStatus = auction.status === "active" && endedByTime ? "ended" : auction.status ?? "active";
   const statusStyles = getStatusStyles(effectiveStatus);
   const primaryAmount = effectiveStatus === "ended" ? (auction.finalPrice ?? auction.currentPrice) : auction.currentPrice;
+  const reserveLabel = auction.reservePrice ? (auction.reserveMet ? "Reserve met" : "Reserve not met") : null;
 
   return (
     <article className="rounded-lg border p-5" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
@@ -88,6 +89,25 @@ export function AuctionCard({ auction }: AuctionCardProps) {
           <dd style={{ color: "var(--app-text)" }}>{formatDate(auction.endTime)}</dd>
         </div>
       </dl>
+
+      <div className="mt-4 flex items-center justify-between text-xs font-ui text-[var(--app-muted)]">
+        {auction.location ? (
+          <span className="uppercase tracking-wide">Location: {auction.location}</span>
+        ) : (
+          <span className="uppercase tracking-wide text-transparent">Location</span>
+        )}
+        {reserveLabel ? (
+          <span
+            className="rounded-md border px-2 py-1 font-semibold uppercase tracking-wide"
+            style={{
+              borderColor: auction.reserveMet ? "var(--color-success)" : "var(--color-warning)",
+              color: auction.reserveMet ? "var(--color-success)" : "var(--color-warning)",
+            }}
+          >
+            {reserveLabel}
+          </span>
+        ) : null}
+      </div>
 
       <div className="mt-5 flex justify-end">
         <IconLink label="Open Auction" href={`/auctions/${auction.id}`} icon={<ArrowUpRight size={16} />} />

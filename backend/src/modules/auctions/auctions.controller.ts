@@ -63,13 +63,40 @@ const createAuctionSchema = z.object({
   endTime: z.string().datetime(),
 });
 
-const listAuctionsQuerySchema = z.object({
-  status: z.enum(AUCTION_STATUSES).optional(),
-  category: z.enum(AUCTION_CATEGORIES).optional(),
-  sellerId: z.string().uuid().optional(),
-  page: z.coerce.number().int().positive().optional().default(1),
-  limit: z.coerce.number().int().positive().max(100).optional().default(20),
-});
+const parseBooleanFlag = (value: unknown) => {
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") return true;
+    if (normalized === "false" || normalized === "0") return false;
+  }
+  if (typeof value === "boolean") {
+    return value;
+  }
+  return undefined;
+};
+
+const listAuctionsQuerySchema = z
+  .object({
+    status: z.enum(AUCTION_STATUSES).optional(),
+    category: z.enum(AUCTION_CATEGORIES).optional(),
+    sellerId: z.string().uuid().optional(),
+    page: z.coerce.number().int().positive().optional().default(1),
+    limit: z.coerce.number().int().positive().max(100).optional().default(20),
+    priceMin: z.coerce.number().int().min(0).optional(),
+    priceMax: z.coerce.number().int().min(0).optional(),
+    location: z.string().trim().optional(),
+    endingSoon: z.preprocess(parseBooleanFlag, z.boolean()).optional(),
+    newlyListed: z.preprocess(parseBooleanFlag, z.boolean()).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.priceMin !== undefined && data.priceMax !== undefined && data.priceMax < data.priceMin) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "priceMax must be greater than or equal to priceMin",
+        path: ["priceMax"],
+      });
+    }
+  });
 
 const auctionIdSchema = z.object({
   id: z.string().uuid(),
@@ -139,11 +166,13 @@ function toAuctionResponse(auction: {
   end_time: Date;
   createdAt: Date | null;
   updatedAt: Date | null;
-  seller?: { id: string; name: string | null };
+  seller?: { id: string; name: string | null; seller_profile?: { location: string | null } | null };
   _count?: { bids?: number };
 }) {
   const bidCount = auction._count?.bids ?? 0;
   const finalPrice = auction.winning_bid ?? auction.currentPrice;
+  const location = auction.seller?.seller_profile?.location ?? null;
+  const reserveMet = auction.reservePrice ? auction.currentPrice >= auction.reservePrice : true;
   return {
     id: auction.id,
     sellerId: auction.sellerId,
@@ -165,6 +194,8 @@ function toAuctionResponse(auction: {
     createdAt: auction.createdAt,
     updatedAt: auction.updatedAt,
     seller: auction.seller,
+    location,
+    reserveMet,
   };
 }
 
@@ -233,7 +264,13 @@ export async function createAuction(req: Request, res: Response): Promise<void> 
       } as any,
       include: {
         seller: {
-          select: { id: true, name: true },
+          select: {
+            id: true,
+            name: true,
+            seller_profile: {
+              select: { location: true },
+            },
+          },
         },
         _count: {
           select: { bids: true },
@@ -613,16 +650,49 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const { status, category, sellerId, page, limit } = parsed.data;
+  const { status, category, sellerId, page, limit, priceMin, priceMax, location, endingSoon, newlyListed } = parsed.data;
   const skip = (page - 1) * limit;
+  const now = new Date();
+  const soonCutoff = new Date(now.getTime() + 60 * 60 * 1000);
+  const freshCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
   try {
-    const where = {
+    const where: Record<string, unknown> = {
       ...(status ? { status } : {}),
       ...(category ? { category } : {}),
       ...(sellerId ? { sellerId } : {}),
-      ...(status === "active" ? { end_time: { gt: new Date() } } : {}),
+      ...(priceMin !== undefined || priceMax !== undefined
+        ? {
+            currentPrice: {
+              ...(priceMin !== undefined ? { gte: priceMin } : {}),
+              ...(priceMax !== undefined ? { lte: priceMax } : {}),
+            },
+          }
+        : {}),
+      ...(location
+        ? {
+            seller: {
+              seller_profile: {
+                location: { contains: location, mode: "insensitive" },
+              },
+            },
+          }
+        : {}),
     };
+
+    const endTimeFilter: Record<string, Date> = {};
+    if (status === "active" || endingSoon) {
+      endTimeFilter.gt = now;
+    }
+    if (endingSoon) {
+      endTimeFilter.lt = soonCutoff;
+    }
+    if (Object.keys(endTimeFilter).length) {
+      where.end_time = endTimeFilter;
+    }
+    if (newlyListed) {
+      where.createdAt = { gte: freshCutoff };
+    }
 
     const [items, total] = await Promise.all([
       prisma.auction.findMany({
@@ -632,7 +702,13 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
         take: limit,
         include: {
           seller: {
-            select: { id: true, name: true },
+            select: {
+              id: true,
+              name: true,
+              seller_profile: {
+                select: { location: true },
+              },
+            },
           },
           _count: {
             select: { bids: true },

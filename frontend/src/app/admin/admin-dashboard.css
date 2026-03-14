@@ -765,6 +765,40 @@ body.admin-app {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
 
+.admin-escrow-summary {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.admin-escrow-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 90px;
+}
+
+.admin-escrow-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--admin-muted);
+}
+
+.admin-escrow-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.admin-escrow-link {
+  font-size: 13px;
+  color: var(--admin-accent);
+  text-decoration: underline;
+}
+
 .admin-stats-grid {
   display: grid;
   gap: 10px;

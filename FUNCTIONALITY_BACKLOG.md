@@ -384,14 +384,21 @@ Notes:
 ### Winning & payment / escrow
 - ✅ **Won auctions section**
   - Buyer dashboard lists auctions requiring payment so buyers can settle the escrow window.
-- ❌ **Payment breakdown + PayChangu checkout**
-- ❌ **72h payment window and reminders**
-- ❌ **Escrow status tracking UI**
+- 🟨 **Payment breakdown + PayChangu checkout**
+  - Dashboard now surfaces gross/commission/net breakdown plus a `POST /buyer/auctions/:id/checkout` session that returns a PayChangu URL; PayChangu webhook (`/api/v1/paychangu/webhook`) now verifies signatures, marks transactions completed, and releases escrow before the post-purchase flow can begin.
+  - Background reminders (24h/4h) now fire via the escrow scheduler, and overdue payments are auto-cancelled so the admin dashboard can surface the follow-up card with ledger links.
+- 🟨 **72h payment window and reminders**
+  - The scheduled payment window checker enforces the 72-hour window, updates transaction/auction state when time expires, and notifies buyers, sellers, and admins.
+- 🟨 **Escrow status tracking UI**
+  - `dashboard/buyer/handovers` now maps the escrow timeline, chat cues, contact links, and confirm-receipt action so buyers can see escrow status without guessing.
 
 ### Post-purchase
-- ❌ **Chat unlocked after escrow**
-- ❌ **Confirm receipt flow**
-- ❌ **Open dispute flow (within window)**
+- 🟨 **Chat unlocked after escrow**
+  - Buyer dashboard now surfaces chat/handover hints, and the `dashboard/buyer/handovers` hub lays out escrow timeline steps, encourages buyers to use the contact shortcut, and exposes the confirm receipt action plus conversation thread so the handover flow has a real landing spot.
+- 🟨 **Confirm receipt flow**
+  - Added `POST /buyer/escrow/:id/confirm` plus a dashboard button that appears when escrow becomes `released` so buyers can mark receipt and update the record.
+- 🟨 **Open dispute flow (within window)**
+  - New `POST /buyer/transactions/:id/dispute` API and buyer handover UI let buyers open disputes within 48 hours of confirming receipt, flag the escrow as disputed, and notify the seller/admin.
 - ❌ **Transaction history with status tracker**
 
 ### Profile & settings (buyer)

@@ -26,6 +26,19 @@ function parseString(input: string | string[] | undefined): string {
   return typeof input === "string" ? input : "";
 }
 
+function parseNumberInput(input: string | string[] | undefined): number | undefined {
+  const value = parseString(input);
+  if (!value) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return undefined;
+  return parsed;
+}
+
+function parseBooleanInput(input: string | string[] | undefined): boolean {
+  const value = parseString(input).toLowerCase();
+  return value === "true" || value === "1";
+}
+
 function sortAuctions(items: Auction[], sort: string): Auction[] {
   const sorted = [...items];
 
@@ -54,12 +67,22 @@ export default async function AuctionsPage({ searchParams }: AuctionsPageProps) 
   const status = parseString(params.status);
   const category = parseString(params.category);
   const sort = parseString(params.sort) || "created_desc";
+  const priceMin = parseNumberInput(params.priceMin);
+  const priceMax = parseNumberInput(params.priceMax);
+  const location = parseString(params.location);
+  const endingSoon = parseBooleanInput(params.endingSoon);
+  const newlyListed = parseBooleanInput(params.newlyListed);
 
   const { items, pagination } = await getAuctions({
     page: 1,
     limit: 24,
     status: status || undefined,
     category: category || undefined,
+    priceMin,
+    priceMax,
+    location: location || undefined,
+    endingSoon: endingSoon ? true : undefined,
+    newlyListed: newlyListed ? true : undefined,
   });
 
   const filtered = q
@@ -85,7 +108,17 @@ export default async function AuctionsPage({ searchParams }: AuctionsPageProps) 
         </p>
       </div>
 
-      <AuctionFiltersBar q={q} status={status} category={category} sort={sort} />
+      <AuctionFiltersBar
+        q={q}
+        status={status}
+        category={category}
+        sort={sort}
+        priceMin={priceMin?.toString()}
+        priceMax={priceMax?.toString()}
+        location={location}
+        endingSoon={endingSoon}
+        newlyListed={newlyListed}
+      />
 
       {displayItems.length === 0 ? (
         <p className="rounded-lg border p-6 text-sm" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)", color: "var(--app-muted)" }}>

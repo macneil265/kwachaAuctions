@@ -1,5 +1,6 @@
 import cors from "cors";
-import express from "express";
+import express, { type Request } from "express";
+import { IncomingMessage, ServerResponse } from "node:http";
 import helmet from "helmet";
 import { env } from "./core/config/env";
 import { pingCloudinary } from "./core/config/cloudinary";
@@ -25,11 +26,18 @@ import { authRouter } from "./modules/auth/auth.routes";
 import { auctionsRouter } from "./modules/auctions/auctions.routes";
 import { buyerRouter } from "./modules/buyer/buyer.routes";
 import { notificationsRouter } from "./modules/notifications/notifications.routes";
+import { payChanguRouter } from "./modules/paychangu/paychangu.routes";
 import { uploadsRouter } from "./modules/uploads/uploads.routes";
 import { usersRouter } from "./modules/users/users.routes";
 import { sellerRouter } from "./modules/seller/seller.routes";
+import { schedulePaymentWindowChecks } from "./modules/buyer/payment-window.service";
 
 export const app = express();
+
+function captureRawBody(req: Request, buf: Buffer, encoding?: BufferEncoding | string): void {
+  if (!buf || !buf.length) return;
+  req.rawBody = buf.toString((encoding as BufferEncoding) ?? "utf-8");
+}
 
 app.use(
   cors({
@@ -43,7 +51,14 @@ app.use(
     crossOriginEmbedderPolicy: false,
   }),
 );
-app.use(express.json());
+app.use(
+  express.json({
+    verify(req: IncomingMessage, _res: ServerResponse, buf, encoding) {
+      captureRawBody(req as Request, buf, encoding);
+    },
+  }),
+);
+app.use("/api/v1/paychangu", payChanguRouter);
 app.use("/api/v1", csrfProtection);
 
 app.use("/api/v1/auth", authRouter);
@@ -64,6 +79,7 @@ app.use("/api/v1/admin/activity", adminActivityRouter);
 app.use("/api/v1/admin/errors", adminErrorsRouter);
 app.use("/api/v1/users", usersRouter);
 app.use("/api/v1/seller", sellerRouter);
+schedulePaymentWindowChecks();
 app.use("/api/v1/buyer", buyerRouter);
 
 app.get("/health", (_req, res) => {

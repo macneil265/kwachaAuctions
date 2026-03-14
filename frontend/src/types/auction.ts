@@ -43,6 +43,8 @@ export interface Auction {
   adminFlagReason?: string | null;
   adminFlaggedAt?: string | null;
   freezeBidding?: boolean;
+  location?: string | null;
+  reserveMet?: boolean;
 }
 
 export interface Bid {

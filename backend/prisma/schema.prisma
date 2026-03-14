@@ -228,6 +228,9 @@ model escrow_records {
   confirmed_at                          DateTime?      @db.Timestamptz(6)
   released_at                           DateTime?      @db.Timestamptz(6)
   notes                                 String?
+  payment_reminder_24_sent              Boolean        @map("payment_reminder_24_sent") @default(false)
+  payment_reminder_4_sent               Boolean        @map("payment_reminder_4_sent") @default(false)
+  payment_overdue_notified              Boolean        @map("payment_overdue_notified") @default(false)
   created_at                            DateTime?      @default(now()) @db.Timestamptz(6)
   updated_at                            DateTime?      @default(now()) @db.Timestamptz(6)
   auctions                              Auction        @relation(fields: [auction_id], references: [id], onUpdate: NoAction)

@@ -509,7 +509,9 @@ export default function AdminFinancePage() {
               </div>
               <div className="admin-chart">
                 {revenueByType.length === 0 ? (
-                  <div className="admin-chart-empty">{revenueLoading ? "Loading…" : "No data"}</div>
+                  <div className="admin-chart-empty">
+                    {revenueLoading ? <div className="admin-skeleton-bar" /> : "No data"}
+                  </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={revenueByType} margin={{ left: 10, right: 10 }}>
@@ -530,7 +532,9 @@ export default function AdminFinancePage() {
               </div>
               <div className="admin-chart">
                 {revenueByCategory.length === 0 ? (
-                  <div className="admin-chart-empty">{revenueLoading ? "Loading…" : "No data"}</div>
+                  <div className="admin-chart-empty">
+                    {revenueLoading ? <div className="admin-skeleton-bar" /> : "No data"}
+                  </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={revenueByCategory} margin={{ left: 10, right: 10 }}>
@@ -552,7 +556,9 @@ export default function AdminFinancePage() {
             </div>
             <div className="admin-chart">
               {revenueDaily.length === 0 ? (
-                <div className="admin-chart-empty">{revenueLoading ? "Loading…" : "No data"}</div>
+                <div className="admin-chart-empty">
+                  {revenueLoading ? <div className="admin-skeleton-bar" /> : "No data"}
+                </div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={revenueDaily} margin={{ left: 10, right: 10 }}>
@@ -625,7 +631,7 @@ export default function AdminFinancePage() {
         <AdminTable
           data={txnItems}
           columns={transactionColumns}
-          emptyMessage={txnLoading ? "Loading transactions…" : "No transactions found."}
+          emptyMessage={txnLoading ? "" : "No transactions found."}
         />
         {txnPagination && (
           <div className="flex items-center justify-between mt-3 text-sm text-[var(--admin-muted)]">
@@ -671,7 +677,7 @@ export default function AdminFinancePage() {
         <AdminTable
           data={escrowItems}
           columns={escrowColumns}
-          emptyMessage={escrowLoading ? "Loading escrow…" : "No escrow records found."}
+          emptyMessage={escrowLoading ? "" : "No escrow records found."}
         />
         {escrowPagination && (
           <div className="flex items-center justify-between mt-3 text-sm text-[var(--admin-muted)]">
@@ -728,7 +734,7 @@ export default function AdminFinancePage() {
         <AdminTable
           data={payoutItems}
           columns={payoutColumns}
-          emptyMessage={payoutLoading ? "Loading payouts…" : "No payouts found."}
+          emptyMessage={payoutLoading ? "" : "No payouts found."}
         />
         {payoutPagination && (
           <div className="flex items-center justify-between mt-3 text-sm text-[var(--admin-muted)]">
