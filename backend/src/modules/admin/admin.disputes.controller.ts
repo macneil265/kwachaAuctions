@@ -31,6 +31,24 @@ const closeBodySchema = z.object({
   notes: z.string().min(3).max(500).optional(),
 });
 
+type DisputeTimelineEntry = {
+  id: string;
+  type: "payment" | "escrow" | "message";
+  label: string;
+  detail: string;
+  time: Date | null;
+  actor?: string | null;
+};
+
+type AdminDisputeMessage = {
+  id: string;
+  content: string | null;
+  imageUrl: string | null;
+  isSystem: boolean;
+  createdAt: Date | null;
+  sender: { id: string; email?: string | null; name?: string | null } | null;
+};
+
 function toDisputeListItem(d: any) {
   return {
     id: d.id,
@@ -120,14 +138,71 @@ export async function getDispute(req: Request, res: Response): Promise<void> {
       where: { id: parsed.data.id },
       include: {
         users_disputes_raised_by_idTousers: { select: { id: true, email: true, name: true } },
-        auctions: { select: { id: true, title: true } },
-        transactions: { select: { id: true, grossAmount: true, netAmount: true, status: true } },
+        auctions: { select: { id: true, title: true, sellerId: true } },
+        transactions: { select: { id: true, grossAmount: true, netAmount: true, status: true, createdAt: true, payeeId: true } },
       },
     });
     if (!d) {
       res.status(404).json({ status: "error", message: "Dispute not found" });
       return;
     }
+    const [messages, escrowRecords] = d.transaction_id
+      ? await prisma.$transaction([
+          prisma.messages.findMany({
+            where: { transaction_id: d.transaction_id },
+            orderBy: { created_at: "asc" },
+            include: {
+              users_messages_sender_idTousers: { select: { id: true, email: true, name: true } },
+            },
+          }),
+          prisma.escrow_records.findMany({
+            where: { transaction_id: d.transaction_id },
+            orderBy: { created_at: "asc" },
+          }),
+        ])
+      : [[], []];
+
+    const timeline: DisputeTimelineEntry[] = [];
+    if (d.transactions) {
+      timeline.push({
+        id: `payment:${d.transactions.id}`,
+        type: "payment",
+        label: "Payment recorded",
+        detail: `Status: ${d.transactions.status ?? "pending"}`,
+        time: d.transactions.createdAt ?? null,
+        actor: d.transactions.payeeId ?? null,
+      });
+    }
+
+    for (const record of escrowRecords) {
+      timeline.push({
+        id: `escrow:${record.id}`,
+        type: "escrow",
+        label: `Escrow ${record.status ?? "updated"}`,
+        detail: record.notes ?? record.status ?? "status change",
+        time: record.created_at ?? null,
+      });
+    }
+
+    timeline.push(
+      ...messages
+        .filter((message) => Boolean(message.content) || message.is_system_message)
+      .map((message): DisputeTimelineEntry => ({
+          id: `message:${message.id}`,
+          type: "message",
+          label: message.is_system_message ? "System note" : "Message",
+          detail: message.content ?? "Attachment sent",
+          time: message.created_at ?? null,
+          actor: message.users_messages_sender_idTousers?.name ?? message.users_messages_sender_idTousers?.email ?? null,
+        })),
+    );
+
+    timeline.sort((a, b) => {
+      const aTime = a.time?.getTime() ?? 0;
+      const bTime = b.time?.getTime() ?? 0;
+      return aTime - bTime;
+    });
+
     res.json({
       status: "ok",
       data: {
@@ -143,6 +218,27 @@ export async function getDispute(req: Request, res: Response): Promise<void> {
         auction: d.auctions,
         transaction: d.transactions,
         evidence: d.evidence ?? [],
+        messages: messages.map((message) => ({
+          id: message.id,
+          content: message.content ?? null,
+          imageUrl: message.image_url ?? null,
+          isSystem: Boolean(message.is_system_message),
+          createdAt: message.created_at ?? null,
+          sender: message.users_messages_sender_idTousers
+            ? {
+                id: message.users_messages_sender_idTousers.id,
+                email: message.users_messages_sender_idTousers.email ?? null,
+                name: message.users_messages_sender_idTousers.name ?? null,
+              }
+            : null,
+        })),
+        escrowRecords: escrowRecords.map((record) => ({
+          id: record.id,
+          status: record.status ?? null,
+          notes: record.notes ?? null,
+          createdAt: record.created_at ?? null,
+        })),
+        timeline,
       },
     });
   } catch (error) {

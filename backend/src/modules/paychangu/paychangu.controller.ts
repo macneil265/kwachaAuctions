@@ -204,6 +204,20 @@ export async function handlePayChanguWebhook(req: Request, res: Response): Promi
             })
           : transaction.auction ?? null;
 
+      if (transaction.auctionId && transaction.payerId && transaction.payeeId) {
+        const systemNote = `Payment confirmed via PayChangu. Coordinate handover with the buyer.`;
+        await tx.messages.create({
+          data: {
+            transaction_id: transaction.id,
+            auction_id: transaction.auctionId,
+            sender_id: transaction.payerId,
+            recipient_id: transaction.payeeId,
+            content: systemNote,
+            is_system_message: true,
+          },
+        });
+      }
+
       return { updatedEscrow, updatedTransaction, updatedAuction };
     });
 

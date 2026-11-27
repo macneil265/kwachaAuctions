@@ -1,12 +1,16 @@
 import { Router } from "express";
 import { requireAuth, requireRole } from "../auth/auth.middleware";
 import {
+  changeBuyerPassword,
   confirmEscrowReceipt,
   createBuyerPaymentSession,
   getBuyerDashboard,
+  getBuyerProfile,
+  listBuyerTransactions,
   listTransactionMessages,
   openTransactionDispute,
   sendTransactionMessage,
+  updateBuyerProfile,
 } from "./buyer.controller";
 
 export const buyerRouter = Router();
@@ -23,6 +27,22 @@ buyerRouter.post("/auctions/:id/checkout", (req, res) => {
 
 buyerRouter.post("/escrow/:id/confirm", (req, res) => {
   confirmEscrowReceipt(req, res);
+});
+
+buyerRouter.get("/profile", (req, res) => {
+  getBuyerProfile(req, res);
+});
+
+buyerRouter.patch("/profile", (req, res) => {
+  updateBuyerProfile(req, res);
+});
+
+buyerRouter.patch("/profile/password", (req, res) => {
+  changeBuyerPassword(req, res);
+});
+
+buyerRouter.get("/transactions", (req, res) => {
+  listBuyerTransactions(req, res);
 });
 
 buyerRouter.get(

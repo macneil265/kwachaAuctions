@@ -2,24 +2,27 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
-  CreditCard,
-  Gavel,
-  LayoutDashboard,
-  Menu,
+  Activity,
   Bell,
+  CreditCard,
+  DollarSign,
+  Download,
+  Gavel,
   HelpCircle,
-  Search,
+  LayoutDashboard,
   LogOut,
+  Menu,
+  Search,
   ShieldCheck,
   TrendingUp,
+  UploadCloud,
   Users,
-  ChevronLeft,
-  ChevronRight,
-  ChevronDown,
   Wrench,
-  Activity,
+  ChevronLeft,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -29,6 +32,8 @@ import "../admin-dashboard.css";
 import { useAdminNotifications } from "@/hooks/use-admin-notifications";
 import { formatRelativeTime } from "@/lib/format";
 import { markAdminNotificationRead } from "@/lib/api-notifications";
+import { toast } from "sonner";
+import { downloadDatabaseBackup, restoreDatabaseBackup } from "@/lib/api-admin-database";
 
 type AdminNavItem = {
   href: string;
@@ -63,6 +68,23 @@ const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
           { href: "/admin/dashboard/auctions?status=reserve_not_met", label: "Reserve not met" },
         ],
       },
+      { href: "/admin/dashboard/subscriptions", label: "Subscriptions", icon: DollarSign },
+    ],
+  },
+  {
+    id: "post-purchase",
+    label: "Post-purchase",
+    items: [
+      {
+        href: "/admin/dashboard/escrow-payments",
+        label: "Escrow & payouts",
+        icon: CreditCard,
+        children: [
+          { href: "/admin/dashboard/escrow-payments#transactions", label: "Transactions" },
+          { href: "/admin/dashboard/escrow-payments#escrow", label: "Escrow records" },
+          { href: "/admin/dashboard/escrow-payments#payouts", label: "Payouts" },
+        ],
+      },
       {
         href: "/admin/dashboard/disputes",
         label: "Disputes",
@@ -76,35 +98,21 @@ const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     ],
   },
   {
-    id: "engagement",
-    label: "Engagement",
-    items: [{ href: "/admin/dashboard/notifications", label: "Notifications", icon: Bell }],
-  },
-  {
-    id: "accounts",
-    label: "Accounts",
-    items: [{ href: "/admin/dashboard/users", label: "Users", icon: Users }],
-  },
-  {
-    id: "finance",
-    label: "Finance",
+    id: "people",
+    label: "People",
     items: [
-      {
-        href: "/admin/dashboard/escrow-payments",
-        label: "Escrow & Payments",
-        icon: CreditCard,
-        children: [
-          { href: "/admin/dashboard/escrow-payments#transactions", label: "Transactions" },
-          { href: "/admin/dashboard/escrow-payments#escrow", label: "Escrow records" },
-          { href: "/admin/dashboard/escrow-payments#payouts", label: "Payouts" },
-        ],
-      },
-      { href: "/admin/dashboard/analytics", label: "Analytics", icon: TrendingUp },
+      { href: "/admin/dashboard/users", label: "Users", icon: Users },
+      { href: "/admin/dashboard/notifications", label: "Notifications", icon: Bell },
     ],
   },
   {
+    id: "insights",
+    label: "Insights",
+    items: [{ href: "/admin/dashboard/analytics", label: "Analytics", icon: TrendingUp }],
+  },
+  {
     id: "system",
-    label: "System",
+    label: "System & audit",
     items: [
       { href: "/admin/dashboard/config", label: "Configuration", icon: Wrench },
       {
@@ -113,7 +121,7 @@ const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         icon: Activity,
         children: [{ href: "/admin/dashboard/system", label: "Services health" }],
       },
-      { href: "/admin/dashboard/system/audit", label: "Audit Log", icon: Activity },
+      { href: "/admin/dashboard/system/audit", label: "Audit log", icon: Activity },
     ],
   },
 ];
@@ -130,10 +138,12 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement | null>(null);
   const notificationsListRef = useRef<HTMLDivElement | null>(null);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
   const [markingNotifications, setMarkingNotifications] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchValue, setSearchValue] = useState("");
   const searchPanelRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
     core: false,
     marketplace: false,
@@ -143,6 +153,9 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
     system: false,
   });
   const [openItems, setOpenItems] = useState<Record<string, boolean>>({});
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [restoreLoading, setRestoreLoading] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   
   useEffect(() => {
     let cancelled = false;
@@ -223,6 +236,20 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
       document.removeEventListener("mousedown", onDocClick);
     };
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    function onDocClick(event: MouseEvent) {
+      if (!userMenuRef.current) return;
+      if (!userMenuRef.current.contains(event.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+    };
+  }, [userMenuOpen]);
 
   useEffect(() => {
     if (searchOpen && searchPanelRef.current) {
@@ -341,6 +368,62 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
     }
   };
 
+  const handleDownloadBackup = useCallback(async () => {
+    setBackupLoading(true);
+    try {
+      const { blob, fileName } = await downloadDatabaseBackup();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName ?? `kwacha-auctions-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.sql`;
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Database backup download ready");
+    } catch (error) {
+      console.error("Database backup failed", error);
+      toast.error(error instanceof ApiRequestError ? error.message : "Unable to download backup");
+    } finally {
+      setBackupLoading(false);
+    }
+  }, []);
+
+  const performRestore = useCallback(async (file: File) => {
+    setRestoreLoading(true);
+    try {
+      await restoreDatabaseBackup(file);
+      toast.success("Database restored, verify critical data before resuming operations.");
+    } catch (error) {
+      console.error("Database restore failed", error);
+      toast.error(error instanceof ApiRequestError ? error.message : "Unable to restore backup");
+    } finally {
+      setRestoreLoading(false);
+    }
+  }, []);
+
+  const handleRestoreFileChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0] ?? null;
+      if (!file) {
+        return;
+      }
+      await performRestore(file);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    },
+    [performRestore],
+  );
+
+  const handleRestoreClick = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    clearAuthSession();
+    router.replace("/admin/login?next=/admin/dashboard");
+  }, [router]);
+
   if (status !== "ready" || !user) {
     return (
       <div className="admin-status">
@@ -451,6 +534,38 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
             </div>
           </div>
         </div>
+        <div className="admin-sidebar-tools">
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="admin-sidebar-tool"
+                  onClick={handleDownloadBackup}
+                  disabled={backupLoading}
+                  aria-label="Download database backup"
+                >
+                  <Download size={16} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">{backupLoading ? "Preparing backup…" : "Download backup"}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="admin-sidebar-tool"
+                  onClick={handleRestoreClick}
+                  disabled={restoreLoading}
+                  aria-label="Restore database backup"
+                >
+                  <UploadCloud size={16} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">{restoreLoading ? "Restoring…" : "Restore backup"}</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        </div>
       </aside>
 
       {mobileSidebarOpen ? (
@@ -471,19 +586,19 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
           <div className="admin-header-actions">
             <TooltipProvider>
               <div className="admin-icon-cluster">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="admin-icon-button"
-                    aria-label="Search"
-                    onClick={() => setSearchOpen((prev) => !prev)}
-                  >
-                    <Search size={14} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Search</TooltipContent>
-              </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className="admin-icon-button"
+                      aria-label="Search"
+                      onClick={() => setSearchOpen((prev) => !prev)}
+                    >
+                      <Search size={14} />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">Search</TooltipContent>
+                </Tooltip>
                 <div className={`admin-search-panel ${searchOpen ? "is-open" : ""}`} ref={searchPanelRef}>
                   <form className="admin-search-form" onSubmit={handleSearchSubmit}>
                     <input
@@ -551,23 +666,76 @@ export default function AdminDashboardLayout({ children }: { children: React.Rea
                 </Tooltip>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button type="button" className="admin-icon-button" aria-label="Sign out">
-                      <LogOut size={14} />
+                    <button
+                      type="button"
+                      className="admin-icon-button"
+                      onClick={handleDownloadBackup}
+                      disabled={backupLoading}
+                      aria-label="Download database backup"
+                      aria-busy={backupLoading}
+                    >
+                      <Download size={14} />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent side="bottom">Sign out</TooltipContent>
+                  <TooltipContent side="bottom">{backupLoading ? "Preparing backup…" : "Download backup"}</TooltipContent>
                 </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className="admin-icon-button"
+                      onClick={handleRestoreClick}
+                      disabled={restoreLoading}
+                      aria-label="Restore database backup"
+                    >
+                      <UploadCloud size={14} />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">{restoreLoading ? "Restoring…" : "Restore backup"}</TooltipContent>
+                </Tooltip>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".sql,.dump,.backup,.psql"
+                  className="admin-hidden-input"
+                  onChange={handleRestoreFileChange}
+                />
               </div>
             </TooltipProvider>
-            <button
-              type="button"
-              className="admin-icon-button only-mobile"
-              aria-label="Open sidebar"
-              onClick={() => setMobileSidebarOpen(true)}
-            >
-              <Menu size={16} />
-            </button>
-            <div className="admin-chip">Role: Admin</div>
+            <div className="admin-header-user-area">
+              <div className="admin-chip">Role: Admin</div>
+              <div className="admin-header-user" ref={userMenuRef}>
+                <button
+                  type="button"
+                  className={`admin-header-user-button ${userMenuOpen ? "is-open" : ""}`}
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={userMenuOpen}
+                >
+                  <span>{user.name || user.email}</span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                {userMenuOpen ? (
+                  <div className="admin-header-user-menu" role="menu">
+                    <Link href="/admin/dashboard/config" className="admin-header-user-menu-item" role="menuitem">
+                      Settings
+                    </Link>
+                    <button type="button" className="admin-header-user-menu-item" role="menuitem" onClick={handleSignOut}>
+                      <LogOut size={14} />
+                      Sign out
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="admin-icon-button only-mobile"
+                aria-label="Open sidebar"
+                onClick={() => setMobileSidebarOpen(true)}
+              >
+                <Menu size={16} />
+              </button>
+            </div>
           </div>
         </header>
 

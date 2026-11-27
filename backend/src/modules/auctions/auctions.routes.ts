@@ -18,7 +18,7 @@ export const auctionsRouter = Router();
 
 const publicAuctionReadRateLimit = createRateLimit({
   keyPrefix: "auctions:read",
-  limit: 120,
+  limit: 300,
   windowSeconds: 60,
   message: "Too many auction requests. Please slow down.",
 });

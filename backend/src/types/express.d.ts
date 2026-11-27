@@ -5,6 +5,7 @@ declare global {
       email?: string | null;
       name?: string | null;
       roles?: string[];
+      deliveryAddress?: string | null;
       is_banned?: boolean;
       isBanned?: boolean;
       suspended_until?: string | Date | null;

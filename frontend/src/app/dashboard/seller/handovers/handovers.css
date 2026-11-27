@@ -1,0 +1,267 @@
+.seller-handover-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.seller-handover-hero {
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  padding: 24px;
+  background: var(--app-surface);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.seller-handover-kicker {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.seller-handover-hero h1 {
+  margin: 0;
+  font-size: 26px;
+  color: var(--app-text);
+}
+
+.seller-handover-hero p {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 13px;
+}
+
+.seller-handover-hero-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.seller-handover-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.seller-handover-card {
+  border: 1px solid var(--app-border);
+  border-radius: 12px;
+  padding: 18px;
+  background: var(--app-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.seller-handover-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.seller-handover-card-title {
+  margin: 0;
+  font-size: 18px;
+  color: var(--app-text);
+}
+
+.seller-handover-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.seller-handover-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--app-border);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.seller-handover-chip--released {
+  border-color: var(--color-success);
+  color: var(--color-success);
+  background: var(--color-success-muted);
+}
+
+.seller-handover-chip--disputed {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+  background: var(--color-danger-muted);
+}
+
+.seller-handover-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.seller-handover-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--app-border);
+}
+
+.seller-handover-step {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.seller-handover-step-bullet {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 2px solid var(--app-border);
+  margin-top: 2px;
+}
+
+.seller-handover-step-bullet--active {
+  border-color: var(--color-info);
+}
+
+.seller-handover-step-label {
+  margin: 0;
+  font-size: 13px;
+  color: var(--app-text);
+}
+
+.seller-handover-step-meta {
+  margin: 0;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.seller-handover-chat {
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--app-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.seller-handover-chat-label {
+  margin: 0;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.seller-handover-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.seller-handover-message {
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  padding: 8px;
+  background: var(--app-surface);
+  font-size: 12px;
+}
+
+.seller-handover-message--self {
+  border-color: var(--color-info);
+}
+
+.seller-handover-message-author {
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.seller-handover-message-content {
+  margin: 4px 0 0;
+  color: var(--app-text);
+}
+
+.seller-handover-message-time {
+  font-size: 10px;
+  color: var(--app-muted);
+}
+
+.seller-handover-message-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.seller-handover-textarea,
+.seller-handover-note-input {
+  width: 100%;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 12px;
+  background: var(--app-bg);
+  color: var(--app-text);
+  resize: vertical;
+  min-height: 60px;
+}
+
+.seller-handover-note-input {
+  min-height: 48px;
+}
+
+.seller-handover-message-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.seller-handover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.seller-handover-ready {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.seller-handover-link {
+  font-size: 12px;
+  color: var(--app-accent);
+  text-decoration: underline;
+}
+
+.seller-handover-note {
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.seller-handover-error {
+  border: 1px solid var(--color-danger-muted);
+  background: var(--color-danger-muted);
+  color: var(--color-danger);
+  padding: 10px;
+  border-radius: 10px;
+}
+
+.seller-handover-empty {
+  border: 1px dashed var(--app-border);
+  border-radius: 12px;
+  padding: 30px;
+  text-align: center;
+  color: var(--app-muted);
+}
+
+.seller-handover-spinner {
+  display: flex;
+  justify-content: center;
+}

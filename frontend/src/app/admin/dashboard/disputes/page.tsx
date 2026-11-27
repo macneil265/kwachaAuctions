@@ -253,13 +253,23 @@ export default function AdminDisputesPage() {
               <div className="admin-feed-meta">Role: {selected.raisedByRole}</div>
               <div className="admin-feed-meta">Auction: {selected.auction?.title || selected.auctionId}</div>
               <div className="admin-feed-meta">Transaction: {selected.transactionId}</div>
-              <div className="admin-feed-meta">Raised by: {selected.raisedBy?.email || selected.raisedBy?.name || selected.raisedBy?.id || "-"}</div>
+              <div className="admin-feed-meta">
+                Raised by: {selected.raisedBy?.email || selected.raisedBy?.name || selected.raisedBy?.id || "-"}
+              </div>
               <div className="admin-feed-meta">Created: {formatDate(selected.createdAt)}</div>
               <div className="admin-feed-meta">Description: {selected.description || "-"}</div>
-              {selected.evidence?.length ? <div className="admin-feed-meta">Evidence: {selected.evidence.join(", ")}</div> : null}
+              {selected.evidence?.length ? (
+                <div className="admin-feed-meta">Evidence: {selected.evidence.join(", ")}</div>
+              ) : null}
               {selected.transaction ? (
                 <div className="admin-feed-meta">
                   Transaction: {formatCurrency(selected.transaction.grossAmount)} - Status {selected.transaction.status ?? "unknown"}
+                </div>
+              ) : null}
+              {selected.escrowRecords?.length ? (
+                <div className="admin-feed-meta">
+                  Escrow records: {selected.escrowRecords.length}, latest status{" "}
+                  {selected.escrowRecords[selected.escrowRecords.length - 1].status ?? "unknown"}.
                 </div>
               ) : null}
               <label className="flex flex-col gap-2 text-sm text-[var(--admin-muted)] mt-2">
@@ -272,6 +282,45 @@ export default function AdminDisputesPage() {
                   placeholder="Decision notes / next steps"
                 />
               </label>
+              <div className="admin-case-section">
+                <p className="admin-case-title">Case timeline</p>
+                {selected.timeline?.length ? (
+                  <div className="admin-timeline">
+                    {selected.timeline.map((entry) => (
+                      <div key={entry.id} className="admin-timeline-item">
+                        <div className="admin-timeline-meta">
+                          <span className="admin-timeline-time">{formatDate(entry.time)}</span>
+                          <span className="admin-timeline-label">{entry.label}</span>
+                        </div>
+                        <p className="admin-timeline-detail">{entry.detail}</p>
+                        {entry.actor ? <p className="admin-timeline-actor">By {entry.actor}</p> : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="admin-feed-meta">No timeline events yet.</p>
+                )}
+              </div>
+              <div className="admin-case-section">
+                <p className="admin-case-title">Conversation</p>
+                {selected.messages?.length ? (
+                  <div className="admin-message-thread">
+                    {selected.messages.map((message) => (
+                      <div key={message.id} className={`admin-message ${message.isSystem ? "admin-message--system" : ""}`}>
+                        <div className="admin-message-header">
+                          <span className="admin-message-author">
+                            {message.sender?.name ?? message.sender?.email ?? "System"}
+                          </span>
+                          <span className="admin-message-time">{formatDate(message.createdAt)}</span>
+                        </div>
+                        <p className="admin-message-content">{message.content ?? "Attachment sent"}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="admin-feed-meta">No messages for this dispute yet.</p>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

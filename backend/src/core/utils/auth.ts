@@ -2,9 +2,11 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import { env } from "../config/env";
-import { getRedis } from "../config/redis";
+import { getRedis, isRedisConfigured } from "../config/redis";
 
 const SALT_ROUNDS = 12;
+// lean-ctx: in-process refresh sessions when Redis is unavailable (single instance only); upgrade when a managed Redis is configured.
+const refreshSessionMemory = new Map<string, { userId: string; expiresAt: number }>();
 
 export function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, SALT_ROUNDS);
@@ -93,6 +95,10 @@ function getRefreshSessionKey(jti: string): string {
 }
 
 export async function saveRefreshSession(jti: string, userId: string, exp: number): Promise<void> {
+  if (!isRedisConfigured()) {
+    refreshSessionMemory.set(jti, { userId, expiresAt: exp });
+    return;
+  }
   const redis = getRedis();
   const now = Math.floor(Date.now() / 1000);
   const ttl = Math.max(exp - now, 1);
@@ -100,12 +106,25 @@ export async function saveRefreshSession(jti: string, userId: string, exp: numbe
 }
 
 export async function getRefreshSession(jti: string): Promise<string | null> {
+  if (!isRedisConfigured()) {
+    const record = refreshSessionMemory.get(jti);
+    if (!record) return null;
+    if (record.expiresAt <= Math.floor(Date.now() / 1000)) {
+      refreshSessionMemory.delete(jti);
+      return null;
+    }
+    return record.userId;
+  }
   const redis = getRedis();
   const value = await redis.get<string>(getRefreshSessionKey(jti));
   return value ?? null;
 }
 
 export async function revokeRefreshSession(jti: string): Promise<void> {
+  if (!isRedisConfigured()) {
+    refreshSessionMemory.delete(jti);
+    return;
+  }
   const redis = getRedis();
   await redis.del(getRefreshSessionKey(jti));
 }

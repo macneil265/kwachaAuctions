@@ -40,6 +40,7 @@ export function AuctionCard({ auction }: AuctionCardProps) {
   const statusStyles = getStatusStyles(effectiveStatus);
   const primaryAmount = effectiveStatus === "ended" ? (auction.finalPrice ?? auction.currentPrice) : auction.currentPrice;
   const reserveLabel = auction.reservePrice ? (auction.reserveMet ? "Reserve met" : "Reserve not met") : null;
+  const isReserveNotMet = auction.status === "reserve_not_met";
 
   return (
     <article className="rounded-lg border p-5" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
@@ -76,6 +77,11 @@ export function AuctionCard({ auction }: AuctionCardProps) {
             {formatCurrency(primaryAmount)}
           </dd>
         </div>
+        {isReserveNotMet ? (
+          <p className="text-[0.65rem] uppercase tracking-[0.25em] text-warning-foreground" style={{ color: "var(--color-warning)" }}>
+            Seller still deciding—expects to accept or relist within 48h.
+          </p>
+        ) : null}
         {auction.status === "ended" ? (
           <div className="flex justify-between">
             <dt className="uppercase tracking-wide" style={{ color: "var(--app-muted)" }}>

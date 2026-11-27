@@ -45,6 +45,8 @@ export interface Auction {
   freezeBidding?: boolean;
   location?: string | null;
   reserveMet?: boolean;
+  metadata?: Record<string, unknown>;
+  systemAuction?: boolean;
 }
 
 export interface Bid {

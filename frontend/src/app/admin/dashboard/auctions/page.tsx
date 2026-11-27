@@ -430,6 +430,17 @@ export default function AdminAuctionsPage() {
       ),
     },
     {
+      header: "Source",
+      accessorKey: "systemAuction",
+      cell: ({ row }) => (
+        row.original.systemAuction ? (
+          <span className="admin-pill is-ghost">System listing</span>
+        ) : (
+          <span className="admin-pill is-muted">User listing</span>
+        )
+      ),
+    },
+    {
       header: "Current",
       accessorKey: "currentPrice",
       cell: ({ row }) => formatCurrency(row.original.currentPrice ?? 0),

@@ -30,9 +30,12 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import type { Auction, AuctionStatus } from "@/types/auction";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
 import {
+  cancelSellerAuction,
+  changeSellerPassword,
   fetchSellerFinance,
   fetchSellerOverview,
   fetchSellerProfile,
+  fetchSellerSubscription,
   requestSellerPayout,
   updateSellerProfile,
   type NotificationPrefs,
@@ -41,7 +44,13 @@ import {
   type SellerPayoutRequestInput,
   type SellerProfile,
   type SellerProfileUpdatePayload,
+  type SellerSubscription,
 } from "@/lib/api-seller";
+import {
+  FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS,
+  fetchPublicSubscriptionPlans,
+  type SubscriptionPlanDefinition,
+} from "@/lib/api-subscriptions";
 import "./seller-dashboard.css";
 
 type ListingStatusFilter = "all" | AuctionStatus;
@@ -147,6 +156,14 @@ function toPositiveInt(value: string): number | undefined {
   return Math.floor(n);
 }
 
+const SELLER_SIDEBAR_LINKS = [
+  { id: "overview", label: "Overview", meta: "Snapshot & alerts" },
+  { id: "listings", label: "Listings", meta: "Manage auctions" },
+  { id: "finance", label: "Finance", meta: "Transactions & payouts" },
+  { id: "post-purchase", label: "Post-purchase", meta: "Escrow & handover" },
+  { id: "profile", label: "Profile", meta: "Identity & verification" },
+];
+
 const WIZARD_STEPS = ["Category", "Details", "Photos", "Pricing", "Payment"] as const;
 type WizardAction = "draft" | "review";
 
@@ -200,6 +217,15 @@ function getEscrowStatusMeta(status?: string | null) {
   return ESCROW_STATUS_META[status] ?? { label: status, tone: "muted" };
 }
 
+function formatSubscriptionStatus(status?: string | null): string {
+  if (!status) return "Active";
+  return status
+    .split(/_|\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 function formatShortId(value?: string | null): string {
   if (!value) return "-";
   return value.slice(-6).toUpperCase();
@@ -236,6 +262,11 @@ function parsePayoutAmount(value: string): number | undefined {
 
 export default function SellerDashboardPage() {
   const user = useMemo(() => getStoredUser(), []);
+  const [sidebarHydrated, setSidebarHydrated] = useState(false);
+  const sidebarDisplayName = useMemo(() => {
+    if (!sidebarHydrated) return "Kwacha seller";
+    return user?.name ?? "Kwacha seller";
+  }, [user?.name, sidebarHydrated]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [hasMounted, setHasMounted] = useState(false);
@@ -280,9 +311,24 @@ export default function SellerDashboardPage() {
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
   const [idUploadLoading, setIdUploadLoading] = useState(false);
   const [idUploadError, setIdUploadError] = useState<string | null>(null);
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [subscription, setSubscription] = useState<SellerSubscription | null>(null);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(true);
+  const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
+  const [planCatalog, setPlanCatalog] = useState<SubscriptionPlanDefinition[]>(FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS);
+  const [planCatalogLoading, setPlanCatalogLoading] = useState(true);
+  const [planCatalogError, setPlanCatalogError] = useState<string | null>(null);
 
   const roles = user?.roles ?? [];
   const canManageListings = roles.includes("seller") || roles.includes("admin");
+  const activeSubscriptionPlan = useMemo(() => {
+    const activeCode = (subscription?.plan ?? "free") as SubscriptionPlanDefinition["code"];
+    const activePlan = planCatalog.find((plan) => plan.code === activeCode);
+    return activePlan ?? planCatalog[0] ?? FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS[0];
+  }, [planCatalog, subscription?.plan]);
 
   const loadListings = useCallback(async () => {
     if (!user?.id) {
@@ -313,6 +359,10 @@ export default function SellerDashboardPage() {
 
   useEffect(() => {
     setHasMounted(true);
+  }, []);
+
+  useEffect(() => {
+    setSidebarHydrated(true);
   }, []);
 
   const loadFinance = useCallback(async () => {
@@ -374,6 +424,53 @@ export default function SellerDashboardPage() {
     void loadProfile();
   }, [loadProfile]);
 
+  const loadSubscription = useCallback(async () => {
+    if (!user?.id) {
+      setSubscription(null);
+      setSubscriptionError("Sign in to view subscription status.");
+      setSubscriptionLoading(false);
+      return;
+    }
+
+    try {
+      setSubscriptionLoading(true);
+      setSubscriptionError(null);
+      const data = await fetchSellerSubscription();
+      setSubscription(data);
+    } catch (err) {
+      setSubscription(null);
+      setSubscriptionError(err instanceof Error ? err.message : "Unable to load subscription data.");
+    } finally {
+      setSubscriptionLoading(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    void loadSubscription();
+  }, [loadSubscription]);
+
+  const loadPlanCatalog = useCallback(async () => {
+    try {
+      setPlanCatalogLoading(true);
+      setPlanCatalogError(null);
+      const data = await fetchPublicSubscriptionPlans();
+      if (data && data.length > 0) {
+        setPlanCatalog(data);
+      } else {
+        setPlanCatalog(FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS);
+      }
+    } catch (err) {
+      setPlanCatalogError(err instanceof Error ? err.message : "Unable to load subscription plans.");
+      setPlanCatalog(FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS);
+    } finally {
+      setPlanCatalogLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPlanCatalog();
+  }, [loadPlanCatalog]);
+
   const filtered = useMemo(() => {
     const q = normalize(search);
     return listings.filter((item) => {
@@ -420,12 +517,23 @@ export default function SellerDashboardPage() {
         enableSorting: false,
         cell: ({ row }) => {
           const auction = row.original;
+          const canCancel = (auction.status === "active" || auction.status === "scheduled") && (auction.bidCount ?? 0) === 0;
           const isDraft = auction.status === "draft" || auction.status === "rejected";
           return (
             <div className="seller-actions-cell">
               <Link href={`/auctions/${auction.id}`} className="seller-actions-link">
                 View
               </Link>
+              {canCancel ? (
+                <Button
+                  variant="destructive"
+                  size="xs"
+                  onClick={() => handleCancelAuction(auction)}
+                  disabled={mutatingAuctionId === auction.id}
+                >
+                  Cancel auction
+                </Button>
+              ) : null}
               {isDraft ? (
                 <div className="seller-actions-group">
                   <Button variant="ghost" size="xs" onClick={() => loadAuctionIntoWizard(auction)} disabled={mutatingAuctionId === auction.id}>
@@ -775,6 +883,30 @@ export default function SellerDashboardPage() {
     }
   }
 
+  async function handleCancelAuction(auction: Auction) {
+    if (!hasStoredSession()) {
+      setError("Sign in first to cancel auctions.");
+      return;
+    }
+    if (!window.confirm(`Cancel auction ${auction.title}? This cannot be undone.`)) {
+      return;
+    }
+    const reasonPrompt = window.prompt("Optional reason for cancelling:", "")?.trim() ?? "";
+    setMutatingAuctionId(auction.id);
+    setError("");
+    try {
+      await cancelSellerAuction({ auctionId: auction.id, reason: reasonPrompt || undefined });
+      window.alert(`Auction ${formatShortId(auction.id)} was cancelled.`);
+      await loadListings();
+    } catch (err) {
+      const message = err instanceof ApiRequestError ? err.message : err instanceof Error ? err.message : "Unable to cancel auction.";
+      window.alert(message);
+      setError(message);
+    } finally {
+      setMutatingAuctionId(null);
+    }
+  }
+
   async function handleRequestPayout(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!hasStoredSession()) {
@@ -873,6 +1005,29 @@ export default function SellerDashboardPage() {
       setProfileSaveError(err instanceof Error ? err.message : "Unable to save profile.");
     } finally {
       setProfileSaving(false);
+    }
+  }
+
+  async function handleChangePassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setPasswordError("New password and confirmation must match.");
+      return;
+    }
+    setPasswordSaving(true);
+    try {
+      await changeSellerPassword({
+        currentPassword: passwordForm.currentPassword,
+        newPassword: passwordForm.newPassword,
+      });
+      setPasswordSuccess("Password updated.");
+      setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : "Unable to update password.");
+    } finally {
+      setPasswordSaving(false);
     }
   }
 
@@ -1008,8 +1163,26 @@ export default function SellerDashboardPage() {
   }
 
   return (
-    <div>
-      <div className="space-y-5 rounded-lg border" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
+    <div className="seller-shell">
+      <aside className="seller-sidebar">
+        <div className="seller-sidebar-brand">
+          <div className="seller-sidebar-mark">KA</div>
+          <div>
+            <p className="seller-sidebar-label">Seller control</p>
+            <p className="seller-sidebar-title">{sidebarDisplayName}</p>
+          </div>
+        </div>
+        <nav aria-label="Seller navigation" className="seller-sidebar-nav">
+          {SELLER_SIDEBAR_LINKS.map((link) => (
+            <a key={link.id} href={`#${link.id}`} className="seller-nav-link">
+              <span className="seller-nav-link-label">{link.label}</span>
+              <span className="seller-nav-link-meta">{link.meta}</span>
+            </a>
+          ))}
+        </nav>
+      </aside>
+      <main className="seller-main">
+        <div id="overview" className="space-y-5 rounded-lg border" style={{ borderColor: "var(--app-border)", background: "var(--app-surface)" }}>
         <div className="border-b px-5 py-4" style={{ borderColor: "var(--app-border)" }}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1030,7 +1203,7 @@ export default function SellerDashboardPage() {
           </div>
         </div>
 
-        <div className="seller-finance-section">
+        <div id="finance" className="seller-finance-section">
           <div className="seller-finance-header">
             <div>
               <p className="seller-finance-label">Finance health</p>
@@ -1258,7 +1431,7 @@ export default function SellerDashboardPage() {
       </div>
         </div>
 
-        <div className="seller-overview">
+        <div id="post-purchase" className="seller-overview">
           <div className="seller-overview-header">
             <div>
               <p className="seller-overview-label">Seller performance</p>
@@ -1303,6 +1476,9 @@ export default function SellerDashboardPage() {
               <a href="#escrow-records" className="seller-handover-link">
                 Review escrow activity
               </a>
+              <Link href="/dashboard/seller/handovers" className="seller-handover-link">
+                Open handover workspace
+              </Link>
             </div>
           </div>
           <div className="seller-chart-panel">
@@ -1390,11 +1566,12 @@ export default function SellerDashboardPage() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-3 border-b px-5 py-4 md:grid-cols-4" style={{ borderColor: "var(--app-border)" }}>
-          <div className="rounded-md border px-3 py-2" style={{ borderColor: "var(--app-border)", background: "var(--app-subtle)" }}>
-            <p className="text-xs" style={{ color: "var(--app-muted)" }}>
-              Total
-            </p>
+        <section id="listings">
+          <div className="grid grid-cols-2 gap-3 border-b px-5 py-4 md:grid-cols-4" style={{ borderColor: "var(--app-border)" }}>
+            <div className="rounded-md border px-3 py-2" style={{ borderColor: "var(--app-border)", background: "var(--app-subtle)" }}>
+              <p className="text-xs" style={{ color: "var(--app-muted)" }}>
+                Total
+              </p>
             <p className="text-lg font-semibold" style={{ color: "var(--app-text)" }}>
               {stats.total}
             </p>
@@ -1422,114 +1599,174 @@ export default function SellerDashboardPage() {
             <p className="text-lg font-semibold" style={{ color: "var(--app-text)" }}>
               {stats.ended}
             </p>
-          </div>
-        </div>
-
-        <div className="seller-status-chips" aria-label="Listing status filters">
-          {STATUS_CHIP_ORDER.map((option) => {
-            const count = option === "all" ? listings.length : statusCounts[option as AuctionStatus] ?? 0;
-            const isActive = statusFilter === option;
-            return (
-              <button
-                key={option}
-                type="button"
-                className={`seller-status-chip${isActive ? " seller-status-chip--active" : ""}`}
-                aria-pressed={isActive}
-                onClick={() => setStatusFilter(option)}
-              >
-                <span>{getStatusLabel(option)}</span>
-                <span className="seller-status-chip-count">{count}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap gap-2 border-b px-5 py-4" style={{ borderColor: "var(--app-border)" }}>
-          <div className="min-w-64 flex-1">
-            <Input placeholder="Search your listings..." value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as ListingStatusFilter)}
-            className="h-8 rounded-md border px-3 text-sm outline-none"
-            style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
-          >
-            {STATUS_SELECT_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {hasMounted && !user?.id ? (
-          <p className="seller-message seller-message--muted px-5 py-4 text-sm">
-            <Link href="/auth?next=/dashboard/seller" className="underline">
-              Sign in
-            </Link>{" "}
-            to open seller dashboard.
-          </p>
-        ) : null}
-
-        {hasMounted && user?.id && !canManageListings ? (
-          <p className="seller-message seller-message--warning px-5 py-4 text-sm">
-            Your current account is not a seller/admin. Register or sign in with a seller/admin account to manage listings.
-          </p>
-        ) : null}
-
-        {error ? (
-          <p className="seller-message seller-message--danger px-5 py-4 text-sm">{error}</p>
-        ) : null}
-
-        {loading ? (
-          <p className="seller-message seller-message--muted px-5 py-4 text-sm">Loading listings...</p>
-        ) : null}
-
-        {!loading && user?.id && canManageListings ? (
-          filtered.length === 0 ? (
-            <p className="seller-message seller-message--muted px-5 py-4 text-sm">No listings found.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-sm">
-                <thead style={{ background: "var(--app-subtle)" }}>
-                  {listingsTable.getHeaderGroups().map((headerGroup) => (
-                    <tr key={headerGroup.id}>
-                      {headerGroup.headers.map((header) => {
-                        const canSort = header.column.getCanSort();
-                        const sortState = header.column.getIsSorted();
-                        return (
-                          <th
-                            key={header.id}
-                            className="px-5 py-3 text-left font-medium"
-                            style={{ color: "var(--app-text)", cursor: canSort ? "pointer" : "default" }}
-                            onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
-                          >
-                            <span className="inline-flex items-center gap-2">
-                              {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                              {sortState ? <span>{sortState === "asc" ? "↑" : "↓"}</span> : null}
-                            </span>
-                          </th>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </thead>
-                <tbody>
-                  {listingsTable.getRowModel().rows.map((row) => (
-                    <tr key={row.id} className="border-t" style={{ borderColor: "var(--app-border)" }}>
-                      {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id} className="px-5 py-3" style={{ color: "var(--app-text)" }}>
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
-          )
-        ) : null}
-        <section className="seller-profile-section">
+          </div>
+
+          <div className="seller-status-chips" aria-label="Listing status filters">
+            {STATUS_CHIP_ORDER.map((option) => {
+              const count = option === "all" ? listings.length : statusCounts[option as AuctionStatus] ?? 0;
+              const isActive = statusFilter === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  className={`seller-status-chip${isActive ? " seller-status-chip--active" : ""}`}
+                  aria-pressed={isActive}
+                  onClick={() => setStatusFilter(option)}
+                >
+                  <span>{getStatusLabel(option)}</span>
+                  <span className="seller-status-chip-count">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap gap-2 border-b px-5 py-4" style={{ borderColor: "var(--app-border)" }}>
+            <div className="min-w-64 flex-1">
+              <Input placeholder="Search your listings..." value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as ListingStatusFilter)}
+              className="h-8 rounded-md border px-3 text-sm outline-none"
+              style={{ borderColor: "var(--app-border)", background: "var(--app-bg)", color: "var(--app-text)" }}
+            >
+              {STATUS_SELECT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {hasMounted && !user?.id ? (
+            <p className="seller-message seller-message--muted px-5 py-4 text-sm">
+              <Link href="/auth?next=/dashboard/seller" className="underline">
+                Sign in
+              </Link>{" "}
+              to open seller dashboard.
+            </p>
+          ) : null}
+
+          {hasMounted && user?.id && !canManageListings ? (
+            <p className="seller-message seller-message--warning px-5 py-4 text-sm">
+              Your current account is not a seller/admin. Register or sign in with a seller/admin account to manage listings.
+            </p>
+          ) : null}
+
+          {error ? (
+            <p className="seller-message seller-message--danger px-5 py-4 text-sm">{error}</p>
+          ) : null}
+
+          {loading ? (
+            <p className="seller-message seller-message--muted px-5 py-4 text-sm">Loading listings...</p>
+          ) : null}
+
+          {!loading && user?.id && canManageListings ? (
+            filtered.length === 0 ? (
+              <p className="seller-message seller-message--muted px-5 py-4 text-sm">No listings found.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-sm">
+                  <thead style={{ background: "var(--app-subtle)" }}>
+                    {listingsTable.getHeaderGroups().map((headerGroup) => (
+                      <tr key={headerGroup.id}>
+                        {headerGroup.headers.map((header) => {
+                          const canSort = header.column.getCanSort();
+                          const sortState = header.column.getIsSorted();
+                          return (
+                            <th
+                              key={header.id}
+                              className="px-5 py-3 text-left font-medium"
+                              style={{ color: "var(--app-text)", cursor: canSort ? "pointer" : "default" }}
+                              onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
+                            >
+                              <span className="inline-flex items-center gap-2">
+                                {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                                {sortState ? <span>{sortState === "asc" ? "↑" : "↓"}</span> : null}
+                              </span>
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </thead>
+                  <tbody>
+                    {listingsTable.getRowModel().rows.map((row) => (
+                      <tr key={row.id} className="border-t" style={{ borderColor: "var(--app-border)" }}>
+                        {row.getVisibleCells().map((cell) => (
+                          <td key={cell.id} className="px-5 py-3" style={{ color: "var(--app-text)" }}>
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : null}
+        </section>
+
+        <section id="subscription" className="seller-subscription-section">
+          <div className="seller-subscription-header">
+            <div>
+              <p className="seller-profile-label">Subscription & billing</p>
+              <h2 className="seller-profile-title">Plan details</h2>
+              <p className="seller-profile-description">
+                Keep your plan in sync with your volume so the correct fees, limits, and support tiers apply.
+              </p>
+            </div>
+            <div className="seller-subscription-meta">
+              <span className="seller-subscription-current-plan">Current plan: {activeSubscriptionPlan.name}</span>
+              <span className="seller-subscription-status">{formatSubscriptionStatus(subscription?.status)}</span>
+              <span className="seller-subscription-next-bill">
+                {subscription?.current_period_end ? `Renews ${formatDate(subscription.current_period_end)}` : "Billing cycle TBD"}
+              </span>
+            </div>
+          </div>
+          {subscriptionError ? <p className="seller-profile-message seller-profile-message--error">{subscriptionError}</p> : null}
+          {planCatalogError ? <p className="seller-profile-message seller-profile-message--error">{planCatalogError}</p> : null}
+          {planCatalogLoading ? (
+            <div className="seller-subscription-loading">Loading subscription tiers…</div>
+          ) : (
+            <div className="seller-subscription-grid">
+              {planCatalog.map((plan) => {
+                const isActive = plan.code === activeSubscriptionPlan?.code;
+                const planPrice = plan.price_per_cycle === 0 ? "Free" : formatCurrency(plan.price_per_cycle);
+                return (
+                  <article
+                    key={plan.id}
+                    className={`seller-subscription-card${isActive ? " seller-subscription-card--active" : ""}`}
+                  >
+                    <div className="seller-subscription-card-header">
+                      <span className="seller-subscription-card-title">{plan.name}</span>
+                      {isActive ? <span className="seller-subscription-card-pill">Live</span> : null}
+                    </div>
+                    <p className="seller-subscription-card-price">{planPrice}</p>
+                    <p className="seller-subscription-card-fee">{plan.listing_fee_percent}% listing fee</p>
+                    <p className="seller-subscription-card-description">{plan.description ?? "No description provided."}</p>
+                    <ul className="seller-subscription-card-perks">
+                      {plan.perks.map((perk) => (
+                        <li key={`${plan.code}-${perk}`}>{perk}</li>
+                      ))}
+                    </ul>
+                    <div className="seller-subscription-card-actions">
+                      <Button size="sm" variant={isActive ? "outline" : "default"} disabled={isActive}>
+                        {isActive ? "Current plan" : `Upgrade to ${plan.name}`}
+                      </Button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+          {subscriptionLoading ? (
+            <p className="seller-profile-message">Loading subscription details…</p>
+          ) : null}
+        </section>
+
+        <section id="profile" className="seller-profile-section">
           <div className="seller-profile-header">
             <div>
               <p className="seller-profile-label">Profile & settings</p>
@@ -1547,7 +1784,8 @@ export default function SellerDashboardPage() {
           {profileLoading ? (
             <p className="seller-profile-message">Loading profile data…</p>
           ) : (
-            <form className="seller-profile-form" onSubmit={handleSaveProfile}>
+            <div className="seller-profile-forms">
+              <form className="seller-profile-form" onSubmit={handleSaveProfile}>
               <div className="seller-profile-grid">
                 <label className="seller-profile-field">
                   <span>Full name</span>
@@ -1608,9 +1846,59 @@ export default function SellerDashboardPage() {
                 <p className="seller-profile-help">Changes to your profile are logged for the admin team.</p>
               </div>
             </form>
+            <form className="seller-password-form" onSubmit={handleChangePassword}>
+              <div className="seller-password-header">
+                <h3 className="seller-password-title">Change password</h3>
+                <p className="seller-profile-description seller-password-subtitle">
+                  Rotate your password and keep your seller account secure.
+                </p>
+              </div>
+              <div className="seller-password-grid">
+                <label className="seller-profile-field">
+                  <span>Current password</span>
+                  <Input
+                    type="password"
+                    value={passwordForm.currentPassword}
+                    onChange={(event) =>
+                      setPasswordForm((prev) => ({ ...prev, currentPassword: event.target.value }))
+                    }
+                    placeholder="••••••••"
+                  />
+                </label>
+                <label className="seller-profile-field">
+                  <span>New password</span>
+                  <Input
+                    type="password"
+                    value={passwordForm.newPassword}
+                    onChange={(event) => setPasswordForm((prev) => ({ ...prev, newPassword: event.target.value }))}
+                    placeholder="New password"
+                  />
+                </label>
+                <label className="seller-profile-field">
+                  <span>Confirm new password</span>
+                  <Input
+                    type="password"
+                    value={passwordForm.confirmPassword}
+                    onChange={(event) =>
+                      setPasswordForm((prev) => ({ ...prev, confirmPassword: event.target.value }))
+                    }
+                    placeholder="Repeat password"
+                  />
+                </label>
+              </div>
+              {passwordSuccess ? <p className="seller-profile-message seller-profile-message--success">{passwordSuccess}</p> : null}
+              {passwordError ? <p className="seller-profile-message seller-profile-message--error">{passwordError}</p> : null}
+              <div className="seller-profile-actions">
+                <Button type="submit" size="sm" variant="outline" disabled={passwordSaving}>
+                  {passwordSaving ? "Updating…" : "Update password"}
+                </Button>
+              </div>
+            </form>
+          </div>
           )}
         </section>
-      </div>
+        </div>
+      </main>
     </div>
   );
 }

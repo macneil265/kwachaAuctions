@@ -266,3 +266,106 @@
   color: var(--color-info);
   font-weight: 500;
 }
+
+.buyer-post-purchase-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.buyer-post-purchase-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.buyer-post-purchase-card {
+  border: 1px solid var(--app-border);
+  border-radius: 14px;
+  padding: 16px;
+  background: var(--app-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.buyer-post-purchase-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.buyer-post-purchase-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.buyer-post-purchase-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.buyer-post-purchase-amount {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.buyer-post-purchase-badge {
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.buyer-post-purchase-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.buyer-post-purchase-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--app-text);
+  line-height: 1.4;
+}
+
+.buyer-post-purchase-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.buyer-post-purchase-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.buyer-post-purchase-link {
+  font-size: 12px;
+  color: var(--app-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.buyer-post-purchase-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--app-muted);
+}
+
+.buyer-post-purchase-contact strong {
+  color: var(--app-text);
+}

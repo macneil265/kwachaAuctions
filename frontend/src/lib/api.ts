@@ -1085,7 +1085,7 @@ export async function uploadListingImages(params: { files: File[]; accessToken: 
   return payload.data.urls;
 }
 
-export async function getAuctions(params?: {
+type AuctionQueryParams = {
   page?: number;
   limit?: number;
   status?: string;
@@ -1096,7 +1096,31 @@ export async function getAuctions(params?: {
   location?: string;
   endingSoon?: boolean;
   newlyListed?: boolean;
-}): Promise<PaginatedResponse<Auction>> {
+};
+
+const AUCTION_CACHE_TTL = 15 * 1000;
+const auctionCache =
+  (globalThis as unknown as { __auctionCache?: Map<string, { expiresAt: number; data: PaginatedResponse<Auction> }> }).__auctionCache ??
+  new Map<string, { expiresAt: number; data: PaginatedResponse<Auction> }>();
+(globalThis as unknown as { __auctionCache?: typeof auctionCache }).__auctionCache = auctionCache;
+
+function buildAuctionCacheKey(params?: AuctionQueryParams): string {
+  if (!params) return "default";
+  const entries = Object.entries(params)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => [key, String(value)]);
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
+export async function getAuctions(params?: AuctionQueryParams): Promise<PaginatedResponse<Auction>> {
+  const cacheKey = buildAuctionCacheKey(params);
+  const now = Date.now();
+  const existing = auctionCache.get(cacheKey);
+  if (existing && existing.expiresAt > now) {
+    return existing.data;
+  }
+
   const query = new URLSearchParams();
   if (params?.page) query.set("page", String(params.page));
   if (params?.limit) query.set("limit", String(params.limit));
@@ -1110,9 +1134,32 @@ export async function getAuctions(params?: {
   if (params?.newlyListed) query.set("newlyListed", "true");
 
   const suffix = query.size ? `?${query.toString()}` : "";
-  return apiGet<PaginatedResponse<Auction>>(`/auctions${suffix}`, {
-    next: { revalidate: 30 },
+  let data: PaginatedResponse<Auction>;
+  try {
+    data = await apiGet<PaginatedResponse<Auction>>(`/auctions${suffix}`, {
+      next: { revalidate: 30 },
+    });
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.statusCode === 429) {
+      const fallback = auctionCache.get(cacheKey);
+      if (fallback) {
+        return fallback.data;
+      }
+    }
+    throw error;
+  }
+
+  auctionCache.set(cacheKey, {
+    expiresAt: now + AUCTION_CACHE_TTL,
+    data,
   });
+
+  if (auctionCache.size > 120) {
+    const oldestKey = auctionCache.keys().next().value;
+    if (oldestKey) auctionCache.delete(oldestKey);
+  }
+
+  return data;
 }
 
 export async function getAuctionById(id: string): Promise<Auction> {

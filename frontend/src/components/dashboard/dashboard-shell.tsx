@@ -8,6 +8,7 @@ import { useUserNotifications } from "@/hooks/use-user-notifications";
 
 const NAV_ITEMS = [
   { href: "/dashboard/seller", label: "Seller Workspace", roles: ["seller", "admin"] },
+  { href: "/dashboard/buyer/settings", label: "Account settings", roles: ["buyer", "seller", "admin"] },
   { href: "/dashboard/notifications", label: "Notifications", roles: ["buyer", "seller", "admin"] },
   { href: "/dashboard/admin", label: "Admin Suite", roles: ["admin"] },
 ];

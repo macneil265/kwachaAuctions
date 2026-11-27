@@ -34,6 +34,23 @@ function formatEscrowLabel(status?: string | null) {
   return status.replace(/_/g, " ");
 }
 
+function buildBuyerContactLink(txn: BuyerPurchaseRecord) {
+  const auctionTitle = txn.auction?.title ?? "your auction";
+  if (txn.auction?.seller?.email) {
+    return `mailto:${txn.auction.seller.email}?subject=${encodeURIComponent(`Handover for ${auctionTitle}`)}`;
+  }
+  if (txn.auction?.seller?.phone) {
+    return `tel:${txn.auction.seller.phone}`;
+  }
+  return "/dashboard/buyer/handovers";
+}
+
+function getBuyerContactLabel(txn: BuyerPurchaseRecord) {
+  if (txn.auction?.seller?.email) return "Email seller";
+  if (txn.auction?.seller?.phone) return "Call seller";
+  return "Open handover hub";
+}
+
 export default function BuyerDashboardPage() {
   const [dashboard, setDashboard] = useState<BuyerDashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -135,6 +152,7 @@ export default function BuyerDashboardPage() {
   const recentBids = dashboard?.activeBids ?? [];
   const wonAuctions = dashboard?.wonAuctions ?? [];
   const purchases = dashboard?.recentPurchases ?? [];
+  const postPurchaseItems = useMemo(() => purchases.filter((txn) => Boolean(txn.escrow?.status)), [purchases]);
 
   return (
     <div className="buyer-dashboard">
@@ -283,6 +301,103 @@ export default function BuyerDashboardPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      <section className="buyer-section buyer-post-purchase-section">
+        <div className="buyer-section-header">
+          <div>
+            <h2>Post-purchase handover</h2>
+            <p>Track escrow releases, chat links, and receipt confirmations.</p>
+          </div>
+          <Link href="/dashboard/buyer/handovers">
+            <Button variant="ghost" size="sm">
+              Open post-purchase hub
+            </Button>
+          </Link>
+        </div>
+        {loading ? (
+          <div className="buyer-section-empty">Loading handover data…</div>
+        ) : postPurchaseItems.length === 0 ? (
+          <div className="buyer-section-empty">No current handovers. Complete a purchase to unlock the workspace.</div>
+        ) : (
+          <div className="buyer-post-purchase-grid">
+            {postPurchaseItems.map((txn) => {
+              const sellerContactHref = buildBuyerContactLink(txn);
+              const contactLabel = getBuyerContactLabel(txn);
+              const isExternalContact = sellerContactHref.startsWith("https://") || sellerContactHref.startsWith("http://");
+              const contactTarget = isExternalContact ? "_blank" : undefined;
+              const contactRel = isExternalContact ? "noreferrer" : undefined;
+              return (
+                <article key={txn.id} className="buyer-post-purchase-card">
+                  <header className="buyer-post-purchase-card-header">
+                    <div>
+                      <p className="buyer-post-purchase-card-title">{txn.auction ? txn.auction.title : txn.type}</p>
+                      <div className="buyer-post-purchase-card-meta">
+                        <span className="buyer-post-purchase-amount">{formatCurrency(txn.grossAmount)}</span>
+                        {txn.escrow?.handoverDeadline ? (
+                          <span className="buyer-post-purchase-meta-text">
+                            Deadline {formatRelativeTime(txn.escrow.handoverDeadline)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <span
+                      className={`buyer-badge buyer-badge-${getEscrowBadgeVariant(txn.escrow?.status)} buyer-post-purchase-badge`}
+                    >
+                      {formatEscrowLabel(txn.escrow?.status)}
+                    </span>
+                  </header>
+
+                  <div className="buyer-post-purchase-body">
+                    <p className="buyer-post-purchase-note">
+                      {txn.escrow?.notes ??
+                        "Awaiting PayChangu payment confirmation. Once escrow releases you can chat with the seller and confirm receipt."}
+                    </p>
+                    {txn.escrow?.releasedAt ? (
+                      <p className="buyer-post-purchase-hint">
+                        Released {formatRelativeTime(txn.escrow.releasedAt)} · confirm receipt to release funds.
+                      </p>
+                    ) : txn.escrow?.status === "held" ? (
+                      <p className="buyer-post-purchase-hint">
+                        Paid amount held in escrow. Hang tight while we verify the handover.
+                      </p>
+                    ) : null}
+                    <div className="buyer-post-purchase-actions">
+                      <Link href="/dashboard/buyer/handovers" className="buyer-post-purchase-link">
+                        View handover timeline
+                      </Link>
+                      <a href={sellerContactHref} className="buyer-post-purchase-link" target={contactTarget} rel={contactRel}>
+                        {contactLabel}
+                      </a>
+                      {txn.escrow?.status === "released" && !txn.escrow.confirmedAt ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() => void handleConfirmReceipt(txn)}
+                          disabled={Boolean(txn.escrow?.id && confirmLoading[txn.escrow.id])}
+                        >
+                          {txn.escrow?.id && confirmLoading[txn.escrow.id] ? "Confirming…" : "Confirm receipt"}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <footer className="buyer-post-purchase-contact">
+                    {txn.auction?.seller?.name ? (
+                      <span>
+                        Seller · <strong>{txn.auction.seller.name}</strong>
+                      </span>
+                    ) : (
+                      <span>Seller contact not available yet.</span>
+                    )}
+                    {txn.auction?.seller?.email ? <span>{txn.auction.seller.email}</span> : null}
+                    {txn.auction?.seller?.phone ? <span>{txn.auction.seller.phone}</span> : null}
+                  </footer>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>

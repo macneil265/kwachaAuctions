@@ -9,6 +9,19 @@ import { pingRedis } from "./core/config/redis";
 import { isResendConfigured, pingResend } from "./core/config/resend";
 import { initSocket } from "./core/config/socket";
 
+async function checkDatabaseWithRetry(attempts = 3): Promise<void> {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await checkDatabaseConnection();
+      return;
+    } catch (error) {
+      if (attempt === attempts) throw error;
+      logger.warn(`[startup] Database check failed (attempt ${attempt}/${attempts}); retrying`, { error });
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+}
+
 async function bootstrap() {
   const startupStatus: Record<string, "OK" | "SKIPPED"> = {
     socket: "SKIPPED",
@@ -24,7 +37,7 @@ async function bootstrap() {
   }
 
   if (!env.SKIP_EXTERNAL_SERVICES) {
-    await checkDatabaseConnection();
+    await checkDatabaseWithRetry();
     startupStatus.postgres = "OK";
     logger.info("[startup] Supabase Postgres connected");
 
@@ -76,6 +89,15 @@ async function bootstrap() {
       `[startup] Services: socket=${startupStatus.socket}, postgres=${startupStatus.postgres}, redis=${startupStatus.redis}, cloudinary=${startupStatus.cloudinary}, resend=${startupStatus.resend}`,
     );
   });
+
+  if (env.NODE_ENV === "development") {
+    const keepAlive = setInterval(() => {
+      checkDatabaseConnection().catch((error) => {
+        logger.warn("[keepalive] Database ping failed", { error });
+      });
+    }, 4 * 60 * 1000);
+    keepAlive.unref();
+  }
 }
 
 bootstrap().catch((error) => {

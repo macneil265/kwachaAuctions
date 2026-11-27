@@ -1,0 +1,414 @@
+.buyer-settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.buyer-settings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.buyer-settings-kicker {
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+  margin-bottom: 0.35rem;
+}
+
+.buyer-settings-section {
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  background: var(--app-surface);
+  padding: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  box-shadow: 0 10px 30px rgba(15, 20, 25, 0.05);
+}
+
+.buyer-settings-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.buyer-settings-section-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--app-text);
+}
+
+.buyer-settings-section-subtitle {
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  margin: 0.15rem 0 0;
+}
+
+.buyer-settings-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+
+.status-pill {
+  border-radius: 999px;
+  padding: 0.15rem 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid var(--app-border);
+}
+
+.status-pill--active {
+  border-color: var(--color-success);
+  background: var(--color-success-muted);
+  color: var(--app-text);
+}
+
+.status-pill--warning {
+  border-color: var(--color-warning);
+  background: var(--color-warning-muted);
+  color: var(--app-text);
+}
+
+.status-pill--suspended,
+.status-pill--banned {
+  border-color: var(--color-danger);
+  background: var(--color-danger-muted);
+  color: var(--app-text);
+}
+
+.buyer-settings-summary {
+  color: var(--app-muted);
+  max-width: 60ch;
+  margin: 0;
+}
+
+.buyer-settings-account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.buyer-settings-card {
+  border: 1px solid var(--app-border-subtle);
+  border-radius: 10px;
+  padding: 0.85rem;
+  background: var(--app-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.buyer-settings-card-title {
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin: 0;
+  color: var(--app-muted);
+}
+
+.buyer-settings-card-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin: 0;
+  color: var(--app-text);
+}
+
+.buyer-settings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.buyer-settings-list li {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+}
+
+.buyer-settings-list-meta {
+  color: var(--app-muted);
+  font-size: 0.75rem;
+  margin-left: 0.65rem;
+}
+
+.buyer-settings-empty {
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  margin: 0;
+}
+
+.buyer-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+
+.buyer-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.buyer-settings-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+}
+
+.buyer-settings-textarea {
+  min-height: 96px;
+  border-radius: 8px;
+  border: 1px solid var(--app-border);
+  padding: 0.65rem;
+  resize: vertical;
+  background: transparent;
+  color: var(--app-text);
+  font-family: inherit;
+}
+
+.buyer-settings-pref-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.buyer-settings-pref {
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 0.6rem 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  background: var(--app-bg);
+}
+
+.buyer-settings-pref input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-gold-primary);
+}
+
+.buyer-settings-alert {
+  border-radius: 8px;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.85rem;
+  margin: 0;
+  border: 1px solid transparent;
+}
+
+.buyer-settings-alert--error {
+  border-color: var(--color-danger);
+  background: var(--color-danger-muted);
+  color: var(--color-danger);
+}
+
+.buyer-settings-alert--success {
+  border-color: var(--color-success);
+  background: var(--color-success-muted);
+  color: var(--color-success);
+}
+
+.buyer-settings-loading {
+  border: 1px dashed var(--app-border);
+  border-radius: 10px;
+  padding: 2rem;
+  display: flex;
+  justify-content: center;
+  background: var(--app-bg);
+}
+
+.buyer-settings-card-detail {
+  font-size: 0.85rem;
+  color: var(--app-muted);
+  margin: 0;
+}
+
+.buyer-settings-card--bid-limit {
+  background: var(--app-surface);
+}
+
+.buyer-settings-bid-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+.buyer-settings-bid-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.85rem;
+  border-top: 1px solid var(--app-border-subtle);
+  padding-top: 0.4rem;
+}
+
+.buyer-settings-bid-list-reason {
+  color: var(--app-muted);
+  font-size: 0.75rem;
+}
+
+.buyer-settings-bid-list-time {
+  color: var(--app-muted);
+  font-size: 0.7rem;
+}
+
+.buyer-settings-empty--muted {
+  color: var(--app-muted);
+}
+
+.buyer-transactions-loading {
+  display: flex;
+  justify-content: center;
+  padding: 1rem 0;
+}
+
+.buyer-transaction-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.buyer-transaction-card {
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  background: var(--app-surface);
+}
+
+.buyer-transaction-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.buyer-transaction-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.buyer-transaction-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--app-muted);
+}
+
+.buyer-transaction-status-pill {
+  border-radius: 999px;
+  padding: 0.2rem 0.9rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  border: 1px solid var(--app-border);
+}
+
+.buyer-transaction-status-pill--success {
+  border-color: var(--color-success);
+  color: var(--color-success);
+}
+
+.buyer-transaction-status-pill--warning {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+}
+
+.buyer-transaction-status-pill--danger {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.buyer-transaction-status-pill--muted {
+  border-color: var(--app-border);
+  color: var(--app-muted);
+}
+
+.buyer-transaction-amounts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.buyer-transaction-amount {
+  font-size: 1.2rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--app-text);
+}
+
+.buyer-transaction-meta {
+  margin: 0;
+  color: var(--app-muted);
+  font-size: 0.8rem;
+}
+
+.buyer-transaction-escrow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+  color: var(--app-muted);
+}
+
+.buyer-transaction-escrow-current {
+  color: var(--app-text);
+  font-weight: 600;
+}
+
+.buyer-transaction-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--app-border-subtle);
+}
+
+.buyer-transaction-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.buyer-transaction-step-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--app-text);
+}
+
+.buyer-transaction-step-time {
+  font-size: 0.75rem;
+  color: var(--app-muted);
+}
+
+.buyer-transaction-step-note {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--app-muted);
+}

@@ -4,6 +4,11 @@ import { LiveAuctionGrid } from "@/components/auctions/live-auction-grid";
 import { HomeHeroCarousel } from "@/components/home/home-hero-carousel";
 import { getAuctions } from "@/lib/api";
 import { formatCurrency } from "@/lib/format";
+import {
+  FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS,
+  fetchPublicSubscriptionPlans,
+  type SubscriptionPlanDefinition,
+} from "@/lib/api-subscriptions";
 
 export default async function HomePage() {
   const [{ items: activeItems }, { items: closedItems }] = await Promise.all([
@@ -21,6 +26,16 @@ export default async function HomePage() {
     },
     { totalBids: 0, winnerCount: 0, finalValue: 0 },
   );
+
+  let subscriptionPlans: SubscriptionPlanDefinition[] = FALLBACK_SUBSCRIPTION_PLAN_DEFINITIONS;
+  try {
+    const fetchedPlans = await fetchPublicSubscriptionPlans();
+    if (fetchedPlans && fetchedPlans.length > 0) {
+      subscriptionPlans = fetchedPlans;
+    }
+  } catch {
+    // Catalog is optional; built-in plan definitions are used as the fallback.
+  }
 
   return (
     <>
@@ -106,6 +121,49 @@ export default async function HomePage() {
             ))}
           </div>
         )}
+      </section>
+
+      <section className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8 subscription-section">
+        <div className="subscription-section-header">
+          <div>
+            <h2 className="text-xl font-semibold" style={{ color: "var(--app-text)" }}>
+              Subscription tiers
+            </h2>
+            <p className="text-sm" style={{ color: "var(--app-muted)" }}>
+              Choose the seller plan that fits your volume and service expectations.
+            </p>
+          </div>
+          <Link href="/dashboard/seller" className="subscription-section-link">
+            View seller dashboard
+          </Link>
+        </div>
+
+        <div className="subscription-grid">
+          {subscriptionPlans.map((plan) => (
+            <article key={plan.id} className="subscription-card">
+              <div className="subscription-card-header">
+                <h3 className="text-lg font-semibold" style={{ color: "var(--app-text)" }}>
+                  {plan.name}
+                </h3>
+                <p className="subscription-card-price">{plan.price_per_cycle === 0 ? "Free" : formatCurrency(plan.price_per_cycle)}</p>
+              </div>
+              <p className="subscription-card-fee" style={{ color: "var(--app-muted)" }}>
+                {plan.listing_fee_percent}% listing fee per transaction
+              </p>
+              <p className="subscription-card-description" style={{ color: "var(--app-muted)", minHeight: "3rem" }}>
+                {plan.description ?? "Flexible fee structure built for your workflow."}
+              </p>
+              <ul className="subscription-card-perks">
+                {plan.perks.map((perk) => (
+                  <li key={`${plan.code}-${perk}`}>{perk}</li>
+                ))}
+              </ul>
+              <Link href="/auth?next=/dashboard/seller" className="subscription-card-link">
+                Explore {plan.name}
+              </Link>
+            </article>
+          ))}
+        </div>
       </section>
     </>
   );

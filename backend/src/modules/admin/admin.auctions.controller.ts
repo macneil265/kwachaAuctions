@@ -1,4 +1,4 @@
-import { notification_type } from "@prisma/client";
+import { Prisma, notification_type } from "@prisma/client";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { logger } from "../../core/config/logger";
@@ -6,6 +6,17 @@ import { prisma } from "../../core/config/prisma";
 import { emitAdminActivity } from "../notifications/admin-activity.service";
 import { createNotifications, emitAdminNotifications, listAdminRecipientIds } from "../notifications/notifications.service";
 import { getAuditActor, recordAdminAuditEvent } from "./admin.audit.service";
+
+type AuctionWithBidCount = Prisma.AuctionGetPayload<{
+  include: { _count: { select: { bids: true } } };
+}>;
+
+function normalizeMetadata(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
 
 const auctionIdSchema = z.object({
   id: z.string().uuid(),
@@ -359,7 +370,11 @@ export async function extendAuction(req: Request, res: Response): Promise<void> 
     return;
   }
   try {
-    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id } });
+    const auctionResult = await prisma.auction.findUnique({
+      where: { id: parsedId.data.id },
+      include: { _count: { select: { bids: true } } },
+    });
+    const auction = auctionResult as AuctionWithBidCount | null;
     if (!auction) {
       res.status(404).json({ status: "error", message: "Auction not found" });
       return;
@@ -472,7 +487,10 @@ export async function flagAuction(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id } });
+    const auction = (await prisma.auction.findUnique({
+      where: { id: parsedId.data.id },
+      include: { _count: { select: { bids: true } } },
+    })) as AuctionWithBidCount | null;
     if (!auction) {
       res.status(404).json({ status: "error", message: "Auction not found" });
       return;
@@ -538,15 +556,37 @@ export async function cancelAuction(req: Request, res: Response): Promise<void> 
     return;
   }
   try {
-    const auction = await prisma.auction.findUnique({ where: { id: parsedId.data.id } });
-    if (!auction) {
+    const auctionResult = await prisma.auction.findUnique({
+      where: { id: parsedId.data.id },
+      include: { _count: { select: { bids: true } } },
+    });
+    if (!auctionResult) {
       res.status(404).json({ status: "error", message: "Auction not found" });
       return;
     }
+    const auction = auctionResult;
     if (auction.status === "completed") {
       res.status(400).json({ status: "error", message: "Completed auctions cannot be cancelled" });
       return;
     }
+    const now = new Date();
+    const bidCount = ((auctionResult as AuctionWithBidCount)._count?.bids ?? 0);
+    const cancellationMeta: Record<string, unknown> = {
+      ...(normalizeMetadata(auction.metadata)),
+      adminCancelReason: parsedBody.data.reason,
+      adminCancelledAt: now.toISOString(),
+      ...(bidCount > 0
+        ? {
+            cancellationPenalty: {
+              appliedAt: now.toISOString(),
+              adminId: req.user?.id ?? null,
+              reason: parsedBody.data.reason ?? null,
+              bidCount,
+            },
+          }
+        : {}),
+    };
+
     const updated = await prisma.auction.update({
       where: { id: parsedId.data.id },
       data: {
@@ -554,9 +594,7 @@ export async function cancelAuction(req: Request, res: Response): Promise<void> 
         rejection_reason: parsedBody.data.reason,
         end_time: new Date(),
         metadata: {
-          ...(auction.metadata as any),
-          adminCancelReason: parsedBody.data.reason,
-          adminCancelledAt: new Date().toISOString(),
+          ...cancellationMeta,
         },
       } as any,
       include: {

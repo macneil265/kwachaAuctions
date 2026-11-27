@@ -427,6 +427,102 @@ a {
   background: color-mix(in oklab, var(--app-muted) 42%, transparent);
 }
 
+.subscription-section {
+  border-top: 1px solid var(--app-border);
+  border-radius: 20px;
+  background: var(--app-surface-2);
+  margin-top: 3rem;
+}
+
+.subscription-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 1.5rem;
+}
+
+.subscription-section-link {
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--app-muted);
+}
+
+.subscription-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+.subscription-card {
+  border: 1px solid var(--app-border);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--app-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.subscription-card-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.subscription-card-price {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--app-text);
+}
+
+.subscription-card-fee {
+  font-size: 12px;
+  color: var(--app-muted);
+}
+
+.subscription-card-description {
+  font-size: 12px;
+  min-height: 3rem;
+}
+
+.subscription-card-perks {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--app-text);
+}
+
+.subscription-card-perks li::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  margin-right: 6px;
+}
+
+.subscription-card-perks li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.subscription-card-link {
+  margin-top: auto;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
 @theme inline {
   --font-sans: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);

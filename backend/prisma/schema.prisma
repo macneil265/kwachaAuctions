@@ -38,6 +38,7 @@ model User {
   transactionsAsPayer                            Transaction[]    @relation("TransactionPayer")
   watchlist                                      watchlist[]
   authIdentities                                 AuthIdentity[]
+  buyer_profile                                  buyer_profiles?         @relation("BuyerProfile")
   seller_profile                                seller_profiles?        @relation("SellerProfile")
   seller_payout_requests                        seller_payout_requests[] @relation("SellerPayoutRequests")
 
@@ -59,6 +60,19 @@ model seller_profiles {
 
   @@index([user_id], map: "idx_seller_profiles_user")
   @@map("seller_profiles")
+}
+
+model buyer_profiles {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id          String   @map("user_id") @db.Uuid @unique
+  delivery_address String?  @map("delivery_address")
+  created_at       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user             User     @relation("BuyerProfile", fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "idx_buyer_profiles_user")
+  @@map("buyer_profiles")
 }
 
 model AuthIdentity {
@@ -293,6 +307,21 @@ model subscriptions {
   created_at                DateTime?            @default(now()) @db.Timestamptz(6)
   updated_at                DateTime?            @default(now()) @db.Timestamptz(6)
   users                     User                 @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model subscription_plan_configs {
+  id                  String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                subscription_plan @unique
+  name                String
+  description         String?           @db.Text
+  price_per_cycle     Int               @default(0) @map("price_per_cycle")
+  listing_fee_percent Float             @default(0.0) @map("listing_fee_percent")
+  perks               Json?
+  limits              Json?
+  created_at          DateTime?         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updated_at          DateTime?         @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@map("subscription_plan_configs")
 }
 
 model watchlist {

@@ -55,6 +55,37 @@ export interface SellerFinance {
   payoutRequests: SellerPayoutRequest[];
 }
 
+export interface SellerHandoverBuyer {
+  id: string;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}
+
+export interface SellerHandoverEscrowRecord {
+  id: string;
+  status: string | null;
+  heldAmount: number;
+  handoverDeadline: string | null;
+  releasedAt: string | null;
+  confirmedAt: string | null;
+  notes: string | null;
+}
+
+export interface SellerHandoverItem {
+  transactionId: string;
+  auctionId: string | null;
+  auctionTitle: string | null;
+  status: string | null;
+  createdAt: string | null;
+  buyer: SellerHandoverBuyer | null;
+  escrow: SellerHandoverEscrowRecord;
+}
+
+export interface SellerHandoversResponse {
+  handovers: SellerHandoverItem[];
+}
+
 export interface NotificationPrefs {
   email?: boolean;
   sms?: boolean;
@@ -84,6 +115,20 @@ export interface SellerProfileResponse {
   user: SellerProfileUser | null;
 }
 
+export interface SellerSubscription {
+  id: string;
+  user_id: string;
+  plan: "free" | "pro" | "business" | null;
+  status: string | null;
+  price_per_cycle: number | null;
+  current_period_start: string | null;
+  current_period_end: string | null;
+  paychangu_subscription_id: string | null;
+  features: Record<string, unknown> | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 export interface SellerProfileUpdatePayload {
   name?: string;
   phone?: string;
@@ -103,6 +148,16 @@ export interface SellerPayoutRequestInput {
 
 export interface SellerPayoutRequestResponse {
   request: SellerPayoutRequest;
+}
+
+export interface SellerPasswordChangePayload {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface SellerCancelAuctionPayload {
+  auctionId: string;
+  reason?: string | null;
 }
 
 async function parseSellerResponse<T>(response: Response, fallback: string): Promise<T> {
@@ -147,12 +202,30 @@ export async function requestSellerPayout(input: SellerPayoutRequestInput): Prom
   return parseSellerResponse(response, "Unable to request payout");
 }
 
+export async function cancelSellerAuction(payload: SellerCancelAuctionPayload): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/seller/auctions/${payload.auctionId}/cancel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload.reason ? { reason: payload.reason } : {}),
+  });
+  await parseSellerResponse<unknown>(response, "Unable to cancel auction");
+}
+
 export async function fetchSellerProfile(): Promise<SellerProfileResponse> {
   const response = await fetchWithSession(`${API_BASE_URL}/seller/profile`, {
     headers: { "Content-Type": "application/json" },
     cache: "no-store",
   });
   return parseSellerResponse(response, "Failed to load seller profile");
+}
+
+export async function changeSellerPassword(payload: SellerPasswordChangePayload): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/seller/profile/password`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  await parseSellerResponse<unknown>(response, "Unable to change password");
 }
 
 export async function updateSellerProfile(payload: SellerProfileUpdatePayload): Promise<SellerProfileResponse> {
@@ -162,4 +235,30 @@ export async function updateSellerProfile(payload: SellerProfileUpdatePayload): 
     body: JSON.stringify(payload),
   });
   return parseSellerResponse(response, "Unable to update seller profile");
+}
+
+export async function fetchSellerSubscription(): Promise<SellerSubscription> {
+  const response = await fetchWithSession(`${API_BASE_URL}/seller/subscriptions`, {
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+  });
+  return parseSellerResponse(response, "Failed to load subscription data");
+}
+
+export async function fetchSellerHandovers(): Promise<SellerHandoverItem[]> {
+  const response = await fetchWithSession(`${API_BASE_URL}/seller/handovers`, {
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+  });
+  const data = await parseSellerResponse<SellerHandoversResponse>(response, "Failed to load handovers");
+  return data.handovers;
+}
+
+export async function markSellerHandoverReady(transactionId: string, note?: string): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/seller/handovers/${transactionId}/ready`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(note ? { note } : {}),
+  });
+  await parseSellerResponse<{ escrow: { id: string; notes: string | null } }>(response, "Unable to update handover status");
 }

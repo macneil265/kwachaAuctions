@@ -55,6 +55,19 @@ export async function exportAdminUsersCsv(params: {
   return response.blob();
 }
 
+export async function updateAdminUserRoles(id: string, roles: string[]) {
+  const response = await fetchWithSession(`${API_BASE_URL}/admin/users/${id}/roles`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ roles }),
+  });
+  const payload = (await response.json()) as ApiOk<any> | ApiError;
+  if (!response.ok || payload.status === "error") {
+    throw new ApiRequestError(payload.message ?? "Update roles failed", response.status, payload.status === "error" ? payload.data : undefined);
+  }
+  return payload.data;
+}
+
 export async function impersonateAdminUser(id: string, reason?: string): Promise<{ token: string; user: { id: string; email: string; name: string } }> {
   const response = await fetchWithSession(`${API_BASE_URL}/admin/users/${id}/impersonate`, {
     method: "POST",

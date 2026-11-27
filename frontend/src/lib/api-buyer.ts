@@ -1,4 +1,5 @@
 import { API_BASE_URL, ApiError, ApiOk, ApiRequestError, fetchWithSession } from "./api";
+import type { NotificationPrefs } from "./api-seller";
 
 export interface BuyerAuctionWithStats {
   id: string;
@@ -55,6 +56,38 @@ export interface BuyerPurchaseRecord {
   escrow: BuyerEscrowInfo | null;
 }
 
+export interface BuyerTransactionEscrowRecord {
+  id: string;
+  status: string | null;
+  heldAmount: number;
+  handoverDeadline: string | null;
+  confirmedAt: string | null;
+  releasedAt: string | null;
+  notes: string | null;
+  createdAt: string | null;
+}
+
+export interface BuyerTransactionHistoryRecord {
+  id: string;
+  type: string;
+  status: string | null;
+  createdAt: string | null;
+  grossAmount: number;
+  commissionAmount: number | null;
+  netAmount: number;
+  auction: {
+    id: string;
+    title: string;
+    seller: {
+      id: string;
+      name: string | null;
+      email?: string | null;
+      phone?: string | null;
+    } | null;
+  } | null;
+  escrowRecords: BuyerTransactionEscrowRecord[];
+}
+
 export interface BuyerPaymentSession {
   checkoutUrl: string;
   transactionId: string;
@@ -81,6 +114,67 @@ export interface BuyerDisputePayload {
   reason: string;
   description?: string;
   evidence?: string[];
+}
+
+export interface AccountStandingEntry {
+  id: string;
+  reason: string | null;
+  createdAt: string | null;
+}
+
+export interface BuyerSuspensionEntry extends AccountStandingEntry {
+  until: string | null;
+}
+
+export interface BuyerBidLimitEntry {
+  id: string;
+  limit: number | null;
+  reason: string | null;
+  createdAt: string | null;
+}
+
+export interface BuyerAccountStanding {
+  status: "active" | "warning" | "suspended" | "banned";
+  summary: string;
+  warnings: AccountStandingEntry[];
+  suspensions: BuyerSuspensionEntry[];
+  bans: AccountStandingEntry[];
+  strikes: number;
+  lastWarningAt: string | null;
+  bidLimit: number | null;
+  bidLimitHistory: BuyerBidLimitEntry[];
+}
+
+export interface BuyerProfileUser {
+  id: string;
+  email: string;
+  name: string | null;
+  phone: string | null;
+  deliveryAddress: string | null;
+  notificationPrefs: NotificationPrefs;
+  roles: string[];
+  isBanned: boolean;
+  banReason: string | null;
+  isSuspended: boolean;
+  suspensionReason: string | null;
+  suspensionExpiresAt: string | null;
+}
+
+export interface BuyerProfileResponse {
+  user: BuyerProfileUser;
+  accountStanding: BuyerAccountStanding;
+}
+
+export interface BuyerProfileUpdatePayload {
+  name?: string;
+  phone?: string;
+  deliveryAddress?: string | null;
+  notificationPrefs?: NotificationPrefs;
+}
+
+export interface BuyerPasswordChangePayload {
+  currentPassword: string;
+  newPassword: string;
 }
 
 async function parseBuyerResponse<T>(response: Response, fallback: string): Promise<T> {
@@ -144,4 +238,43 @@ export async function openBuyerDispute(transactionId: string, payload: BuyerDisp
     body: JSON.stringify(payload),
   });
   await parseBuyerResponse<{ dispute: unknown }>(response, "Unable to open dispute");
+}
+
+export async function fetchBuyerProfile(): Promise<BuyerProfileResponse> {
+  const response = await fetchWithSession(`${API_BASE_URL}/buyer/profile`, {
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+  });
+  return parseBuyerResponse<BuyerProfileResponse>(response, "Failed to load profile");
+}
+
+export async function updateBuyerProfile(payload: BuyerProfileUpdatePayload): Promise<BuyerProfileResponse> {
+  const response = await fetchWithSession(`${API_BASE_URL}/buyer/profile`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return parseBuyerResponse<BuyerProfileResponse>(response, "Unable to update profile");
+}
+
+export async function changeBuyerPassword(payload: BuyerPasswordChangePayload): Promise<void> {
+  const response = await fetchWithSession(`${API_BASE_URL}/buyer/profile/password`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  await parseBuyerResponse<unknown>(response, "Unable to change password");
+}
+
+export async function fetchBuyerTransactions(params?: { page?: number; limit?: number }) {
+  const search = new URLSearchParams();
+  if (params?.page) search.set("page", String(params.page));
+  if (params?.limit) search.set("limit", String(params.limit));
+  const response = await fetchWithSession(`${API_BASE_URL}/buyer/transactions?${search.toString()}`, {
+    cache: "no-store",
+  });
+  return parseBuyerResponse<{
+    transactions: BuyerTransactionHistoryRecord[];
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+  }>(response, "Failed to load transaction history");
 }

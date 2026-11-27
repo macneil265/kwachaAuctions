@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import {
   Activity,
   AlertTriangle,
@@ -25,6 +26,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  ApiRequestError,
   fetchAdminOverview,
   getAdminAnalyticsOverview,
   getAdminFinanceOverview,
@@ -34,7 +36,15 @@ import {
   fetchWithSession,
   type AdminErrorEvent,
 } from "@/lib/api";
-import { fetchAdminDisputes } from "@/lib/api-admin-disputes";
+import {
+  closeDispute,
+  escalateDispute,
+  fetchAdminDispute,
+  fetchAdminDisputes,
+  ruleAdminDispute,
+  type AdminDispute,
+  type AdminDisputeListItem,
+} from "@/lib/api-admin-disputes";
 import { formatCurrency, formatCurrencyWhole, formatDate, formatRelativeTime } from "@/lib/format";
 import { useAdminActivityFeed } from "@/hooks/use-admin-activity-feed";
 
@@ -135,6 +145,29 @@ export default function AdminDashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const { events, connected: activityConnected, error: activityError } = useAdminActivityFeed(40);
   const [healthHistory, setHealthHistory] = useState<HealthHistoryPoint[]>([]);
+  const [cases, setCases] = useState<AdminDisputeListItem[]>([]);
+  const [casesLoading, setCasesLoading] = useState(true);
+  const [casesError, setCasesError] = useState<string | null>(null);
+  const [activeCase, setActiveCase] = useState<AdminDispute | null>(null);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+  const [activeCaseLoading, setActiveCaseLoading] = useState(false);
+  const [currentTime, setCurrentTime] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const currentTimeLabel = useMemo(
+    () => currentTime.toLocaleTimeString("en-MW", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    [currentTime],
+  );
+  const currentDayLabel = useMemo(
+    () => currentTime.toLocaleDateString("en-MW", { weekday: "long", month: "short", day: "numeric" }),
+    [currentTime],
+  );
 
   const recordHealthSnapshot = useCallback((snapshot: HealthSnapshot) => {
     setHealth(snapshot);
@@ -144,6 +177,94 @@ export default function AdminDashboardPage() {
       return next.slice(-12);
     });
   }, []);
+
+  const loadCaseList = useCallback(async () => {
+    setCasesLoading(true);
+    setCasesError(null);
+    try {
+      const disputeResult = await fetchAdminDisputes({ status: "open", page: 1, limit: 4 });
+      setCases(disputeResult.items ?? []);
+    } catch (err) {
+      console.error("Failed to load admin cases", err);
+      setCasesError("Unable to load open cases right now.");
+    } finally {
+      setCasesLoading(false);
+    }
+  }, []);
+
+  const loadActiveCase = useCallback(async (id: string) => {
+    setActiveCaseLoading(true);
+    try {
+      const data = await fetchAdminDispute(id);
+      setActiveCase(data);
+      return data;
+    } catch (err) {
+      toast.error("Unable to load case details.");
+      setActiveCase(null);
+      return null;
+    } finally {
+      setActiveCaseLoading(false);
+    }
+  }, []);
+
+  const handleSelectCase = useCallback(
+    (id: string) => {
+      setActiveCase(null);
+      setActiveCaseId(id);
+      void loadActiveCase(id);
+    },
+    [loadActiveCase],
+  );
+
+  const handleRuleCase = useCallback(
+    async (outcome: "buyer" | "seller" | "partial") => {
+      if (!activeCaseId) {
+        toast.error("Select a case first.");
+        return;
+      }
+      await toast.promise(ruleAdminDispute(activeCaseId, outcome, "Resolved from dashboard"), {
+        loading: "Updating case…",
+        success: "Case updated",
+        error: "Failed to update case",
+      });
+      await loadCaseList();
+      await loadActiveCase(activeCaseId);
+    },
+    [activeCaseId, loadActiveCase, loadCaseList],
+  );
+
+  const handleEscalateCase = useCallback(async () => {
+    if (!activeCaseId) {
+      toast.error("Select a case first.");
+      return;
+    }
+    await toast.promise(escalateDispute(activeCaseId), {
+      loading: "Escalating case…",
+      success: "Case escalated",
+      error: "Failed to escalate",
+    });
+    await loadCaseList();
+    await loadActiveCase(activeCaseId);
+  }, [activeCaseId, loadActiveCase, loadCaseList]);
+
+  const handleCloseCase = useCallback(async () => {
+    if (!activeCaseId) {
+      toast.error("Select a case first.");
+      return;
+    }
+    await toast.promise(closeDispute(activeCaseId, "Closed from dashboard control"), {
+      loading: "Closing case…",
+      success: "Case closed",
+      error: "Failed to close case",
+    });
+    await loadCaseList();
+    setActiveCase(null);
+    setActiveCaseId(null);
+  }, [activeCaseId, loadCaseList]);
+
+  useEffect(() => {
+    void loadCaseList();
+  }, [loadCaseList]);
 
   useEffect(() => {
     let cancelled = false;
@@ -306,6 +427,17 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="admin-section">
+      <div className="admin-dashboard-hero">
+        <div>
+          <p className="admin-dashboard-hero-kicker">Welcome back, Admin</p>
+          <h1 className="admin-dashboard-hero-title">Operations control room</h1>
+          <p className="admin-dashboard-hero-subtitle">Monitor auctions, reviews, and platform health in one place.</p>
+        </div>
+        <div className="admin-dashboard-clock">
+          <span className="admin-dashboard-clock-day">{currentDayLabel}</span>
+          <span className="admin-dashboard-clock-time">{currentTimeLabel}</span>
+        </div>
+      </div>
       <div className="admin-card">
         <motion.div className="admin-stats-grid" initial="hidden" animate="visible" variants={{}}>
           {stats.map((stat, idx) => (
@@ -664,6 +796,111 @@ export default function AdminDashboardPage() {
                 </div>
                 <div className="admin-pill">Finance</div>
               </div>
+            )}
+          </div>
+        </div>
+      </motion.div>
+
+      <motion.div
+        className="admin-card"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18 }}
+      >
+        <div className="admin-section" style={{ gap: 10 }}>
+          <div className="admin-header-left">
+            <div className="admin-page-kicker">Case control stack</div>
+            <div className="admin-feed-meta">Open disputes + command actions</div>
+          </div>
+
+          <div className="admin-case-section">
+            <p className="admin-case-title">Open dispute queue</p>
+            {casesLoading ? (
+              <div className="admin-feed-meta">Loading cases…</div>
+            ) : casesError ? (
+              <div className="admin-feed-meta">{casesError}</div>
+            ) : cases.length === 0 ? (
+              <div className="admin-feed-meta">No active cases right now.</div>
+            ) : (
+              <div className="admin-case-grid">
+                {cases.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`admin-case-card ${activeCaseId === item.id ? "admin-case-card--active" : ""}`}
+                    onClick={() => handleSelectCase(item.id)}
+                  >
+                    <span className="admin-case-card-title">{item.reason}</span>
+                    <span className="admin-case-card-meta">
+                      {item.auctionId} · {item.status ?? "pending"} · {item.raisedByRole ?? "user"}
+                    </span>
+                    <span className="admin-case-card-meta admin-case-card-meta--sub">{formatDate(item.createdAt)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <Link href="/admin/dashboard/disputes?status=open" className="admin-case-link">
+              View full queue
+            </Link>
+          </div>
+
+          <div className="admin-case-section" style={{ gap: 8 }}>
+            <p className="admin-case-title">Case detail</p>
+            {activeCaseLoading ? (
+              <div className="admin-feed-meta">Loading case detail…</div>
+            ) : activeCase ? (
+              <>
+                <div className="admin-case-detail-grid">
+                  <div className="admin-case-detail-row">
+                    <span className="admin-case-detail-label">Status</span>
+                    <span className="admin-case-detail-value">
+                      <span className="admin-pill">{activeCase.status ?? "unknown"}</span>
+                    </span>
+                  </div>
+                  <div className="admin-case-detail-row">
+                    <span className="admin-case-detail-label">Transaction</span>
+                    <span className="admin-case-detail-value">{activeCase.transaction?.id ?? "—"}</span>
+                  </div>
+                  <div className="admin-case-detail-row">
+                    <span className="admin-case-detail-label">Auction</span>
+                    <span className="admin-case-detail-value">{activeCase.auction?.title ?? activeCase.auctionId}</span>
+                  </div>
+                </div>
+                {activeCase.timeline?.length ? (
+                  <div className="admin-timeline admin-timeline--case">
+                    {activeCase.timeline.slice(-3).map((entry) => (
+                      <div key={entry.id} className="admin-timeline-item">
+                        <div className="admin-timeline-meta">
+                          <span className="admin-timeline-label">{entry.label}</span>
+                          <span className="admin-timeline-time">{formatDate(entry.time)}</span>
+                        </div>
+                        <p className="admin-timeline-detail">{entry.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="admin-feed-meta">Timeline not yet available.</p>
+                )}
+                <div className="admin-case-actions">
+                  <button type="button" className="admin-case-action" onClick={() => handleRuleCase("buyer")}>
+                    Rule buyer
+                  </button>
+                  <button type="button" className="admin-case-action" onClick={() => handleRuleCase("seller")}>
+                    Rule seller
+                  </button>
+                  <button type="button" className="admin-case-action" onClick={() => handleRuleCase("partial")}>
+                    Partial resolution
+                  </button>
+                  <button type="button" className="admin-case-action" onClick={handleEscalateCase}>
+                    Escalate
+                  </button>
+                  <button type="button" className="admin-case-action admin-case-action--primary" onClick={handleCloseCase}>
+                    Close
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="admin-feed-meta">Select a case to inspect timeline and apply actions.</p>
             )}
           </div>
         </div>

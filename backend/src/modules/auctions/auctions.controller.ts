@@ -3,9 +3,9 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { env } from "../../core/config/env";
 import { logger } from "../../core/config/logger";
-import { notification_type } from "@prisma/client";
+import { notification_type, Prisma } from "@prisma/client";
 import { prisma } from "../../core/config/prisma";
-import { claimBidDeduplication, consumeBidRateLimit, isRedisConfigured } from "../../core/config/redis";
+import { claimBidDeduplication, consumeBidRateLimit, getRedis, isRedisConfigured } from "../../core/config/redis";
 import { getAuctionRoom, getIO } from "../../core/config/socket";
 import { emitAdminActivity } from "../notifications/admin-activity.service";
 import { createNotifications, emitAdminNotifications, listAdminRecipientIds } from "../notifications/notifications.service";
@@ -146,6 +146,19 @@ const BID_RATE_LIMIT_WINDOW_SECONDS = 60;
 const BID_DEDUPE_TTL_SECONDS = 10;
 const SNIPE_EXTENSION_WINDOW_MS = 5 * 60 * 1000;
 const SNIPE_EXTENSION_MS = 5 * 60 * 1000;
+const AUCTION_CACHE_TTL_SECONDS = 15;
+
+function buildAuctionCacheKey(parsed: z.infer<typeof listAuctionsQuerySchema>): string {
+  const normalized: Array<[string, string]> = Object.entries(parsed)
+    .map(([key, value]) => [key, typeof value === "boolean" ? String(value) : String(value ?? "")] as [string, string])
+    .sort(([a], [b]) => a.localeCompare(b));
+  const hashed = normalized.map(([key, value]) => `${key}=${value}`).join("&");
+  return `auctions:list:${createdHash(hashed)}`;
+}
+
+function createdHash(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
 
 function toAuctionResponse(auction: {
   id: string;
@@ -168,11 +181,16 @@ function toAuctionResponse(auction: {
   updatedAt: Date | null;
   seller?: { id: string; name: string | null; seller_profile?: { location: string | null } | null };
   _count?: { bids?: number };
+  metadata?: Prisma.JsonValue | null;
 }) {
   const bidCount = auction._count?.bids ?? 0;
   const finalPrice = auction.winning_bid ?? auction.currentPrice;
   const location = auction.seller?.seller_profile?.location ?? null;
   const reserveMet = auction.reservePrice ? auction.currentPrice >= auction.reservePrice : true;
+  const metadataRecord =
+    typeof auction.metadata === "object" && auction.metadata !== null && !Array.isArray(auction.metadata)
+      ? (auction.metadata as Record<string, unknown>)
+      : null;
   return {
     id: auction.id,
     sellerId: auction.sellerId,
@@ -196,6 +214,7 @@ function toAuctionResponse(auction: {
     seller: auction.seller,
     location,
     reserveMet,
+    systemAuction: Boolean(metadataRecord && metadataRecord["systemAuction"]),
   };
 }
 
@@ -650,6 +669,24 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const cacheKey = buildAuctionCacheKey(parsed.data);
+  const redis = isRedisConfigured() ? getRedis() : null;
+  if (redis) {
+    try {
+      const cached = await redis.get<unknown>(cacheKey);
+      if (cached) {
+        const data = (typeof cached === "string" ? JSON.parse(cached) : cached) as {
+          items: ReturnType<typeof toAuctionResponse>[];
+          pagination: { page: number; limit: number; total: number; totalPages: number };
+        };
+        res.json({ status: "ok", data });
+        return;
+      }
+    } catch (error) {
+      logger.warn("Auction cache read failed", { error });
+    }
+  }
+
   const { status, category, sellerId, page, limit, priceMin, priceMax, location, endingSoon, newlyListed } = parsed.data;
   const skip = (page - 1) * limit;
   const now = new Date();
@@ -730,6 +767,26 @@ export async function listAuctions(req: Request, res: Response): Promise<void> {
         },
       },
     });
+    if (redis) {
+      try {
+        await redis.set(
+          cacheKey,
+          JSON.stringify({
+            items: items.map(toAuctionResponse),
+            pagination: {
+              page,
+              limit,
+              total,
+              totalPages: Math.ceil(total / limit),
+            },
+          }),
+          { ex: AUCTION_CACHE_TTL_SECONDS },
+        );
+      } catch (error) {
+        logger.warn("Auction cache write failed", { error });
+      }
+    }
+    return;
   } catch (error) {
     logger.error("List auctions failed", error, { route: "/api/v1/auctions" });
     res.status(500).json({ status: "error", message: "Failed to list auctions" });

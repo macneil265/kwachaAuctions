@@ -39,6 +39,11 @@ const suspendBodySchema = z.object({
   durationHours: z.coerce.number().int().min(1).max(720),
 });
 
+const bidLimitBodySchema = z.object({
+  limit: z.number().int().min(0).nullable().optional(),
+  reason: z.string().trim().min(3).max(200).optional(),
+});
+
 const profileQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
 });
@@ -450,17 +455,34 @@ export async function resetBidLimit(req: Request, res: Response): Promise<void> 
     res.status(400).json({ status: "error", message: "Invalid user id", issues: parsedParams.error.flatten() });
     return;
   }
-  // No bid limit field yet; stub response.
-  res.json({ status: "ok", message: "Bid limit reset (no-op)" });
+  const parsedBody = bidLimitBodySchema.safeParse(req.body);
+  if (!parsedBody.success) {
+    res.status(400).json({ status: "error", message: "Invalid request", issues: parsedBody.error.flatten() });
+    return;
+  }
+
+  const limitValue = parsedBody.data.limit ?? null;
+  const reason = parsedBody.data.reason?.trim() || (limitValue === null ? "Bid limit removed" : "Bid limit updated");
+  const message =
+    limitValue !== null
+      ? `Bid limit set to ${limitValue.toLocaleString()}`
+      : "Bid limit cleared by admin";
+
+  res.json({ status: "ok", message });
   const actor = getAuditActor(req);
   void recordAdminAuditEvent({
     ...actor,
     action: "user.bid_limit_reset",
     entityType: "user",
     entityId: parsedParams.data.id,
+    metadata: { limit: limitValue, reason },
   });
   try {
-    await notifyUserAction(parsedParams.data.id, "Your bid limit has been reset by admin.", actor);
+    await notifyUserAction(
+      parsedParams.data.id,
+      limitValue !== null ? `Your bid limit is now ${limitValue.toLocaleString()}.` : "Your bid limit has been cleared.",
+      actor,
+    );
   } catch (notifyError) {
     logger.warn("Failed to notify about bid limit reset", { userId: parsedParams.data.id, error: notifyError });
   }

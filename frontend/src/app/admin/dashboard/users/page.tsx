@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { AlertTriangle, Ban, CheckCircle2, Download, Eye, Filter, Pause, Play, RotateCcw, Search as SearchIcon, Shield, User, UserMinus, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Download, Eye, Filter, Pause, Play, RotateCcw, Search as SearchIcon, Shield, ShieldCheck, User, UserMinus, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { PaginatedResponse } from "@/types/auction";
@@ -19,6 +19,7 @@ import {
   suspendAdminUser,
   unbanAdminUser,
   unsuspendAdminUser,
+  updateAdminUserRoles,
   verifyAdminUser,
   warnAdminUser,
 } from "@/lib/api-admin-users";
@@ -191,6 +192,22 @@ export default function AdminUsersPage() {
     });
   }
 
+  async function handleToggleAdminRole(user: AdminUserItem) {
+    const isAdmin = user.roles.includes("admin");
+    const targetRoles = isAdmin ? user.roles.filter((role) => role !== "admin") : [...user.roles, "admin"];
+    await toast.promise(updateAdminUserRoles(user.id, targetRoles), {
+      loading: isAdmin ? "Removing admin…" : "Granting admin…",
+      success: isAdmin ? "Admin role removed" : "Admin role granted",
+      error: (err) => err?.message ?? "Update roles failed",
+    });
+    setItems((prev) =>
+      prev.map((u) => (u.id === user.id ? { ...u, roles: targetRoles } : u)),
+    );
+    if (selected?.id === user.id) {
+      setSelected((prev) => (prev ? { ...prev, roles: targetRoles } : prev));
+    }
+  }
+
   async function handleSuspend(id: string) {
     const hoursRaw = window.prompt("Suspend duration (hours)", "24");
     if (!hoursRaw) return;
@@ -314,6 +331,14 @@ export default function AdminUsersPage() {
               onClick={() => handleImpersonate(row.original)}
             >
               <User size={14} />
+            </button>
+            <button
+              className="admin-icon-button"
+              title={row.original.roles.includes("admin") ? "Revoke admin" : "Grant admin"}
+              aria-label="Toggle admin"
+              onClick={() => handleToggleAdminRole(row.original)}
+            >
+              <ShieldCheck size={14} />
             </button>
             {!row.original.isVerified ? (
               <button className="admin-icon-button" title="Verify" aria-label="Verify" onClick={() => handleVerify(row.original.id)}>

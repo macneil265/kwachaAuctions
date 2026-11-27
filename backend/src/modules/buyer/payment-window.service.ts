@@ -1,4 +1,4 @@
-import { escrow_status, notification_type, transaction_status } from "@prisma/client";
+import { Prisma, escrow_status, notification_type, transaction_status } from "@prisma/client";
 import { logger } from "../../core/config/logger";
 import { prisma } from "../../core/config/prisma";
 import { createNotifications, emitAdminNotifications, listAdminRecipientIds } from "../notifications/notifications.service";
@@ -16,7 +16,7 @@ async function runPaymentWindowChecks() {
         handover_deadline: { not: null },
       },
       include: {
-        transaction: {
+        transactions: {
           select: {
             id: true,
             auctionId: true,
@@ -34,13 +34,13 @@ async function runPaymentWindowChecks() {
     });
 
     for (const record of records) {
-      if (!record.transaction) continue;
+      if (!record.transactions) continue;
       const deadline = record.handover_deadline;
       if (!deadline) continue;
       const msLeft = deadline.getTime() - now.getTime();
       const auctionLabel = record.auctions?.title ?? record.auction_id;
       const waitList: Array<{
-        update: Partial<typeof record>;
+        update: Prisma.escrow_recordsUpdateInput;
         notify?: Array<Parameters<typeof createNotifications>[0][0]>;
       }> = [];
 
@@ -78,9 +78,9 @@ async function runPaymentWindowChecks() {
           auctionId: record.auction_id,
           transactionId: record.transaction_id,
         });
-        if (record.transaction.payeeId) {
-          notificationMessages.push({
-            recipientId: record.transaction.payeeId,
+          if (record.transactions.payeeId) {
+            notificationMessages.push({
+            recipientId: record.transactions.payeeId,
             type: notification_type.payment_due,
             message: `Buyer failed to settle ${auctionLabel}. Escrow has been closed and the auction cancelled.`,
             auctionId: record.auction_id,
@@ -109,12 +109,12 @@ async function runPaymentWindowChecks() {
 
       if (needOverdueWork) {
         await prisma.transaction.update({
-          where: { id: record.transaction.id },
+          where: { id: record.transactions.id },
           data: { status: transaction_status.failed },
         });
-        if (record.transaction.auctionId) {
+        if (record.transactions.auctionId) {
           await prisma.auction.update({
-            where: { id: record.transaction.auctionId },
+            where: { id: record.transactions.auctionId },
             data: { status: "cancelled" },
           });
         }

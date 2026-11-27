@@ -22,6 +22,7 @@ import { adminHealthRouter } from "./modules/admin/admin.health.routes";
 import { adminOverviewRouter } from "./modules/admin/admin.overview.routes";
 import { adminActivityRouter } from "./modules/admin/admin.activity.routes";
 import { adminErrorsRouter } from "./modules/admin/admin.errors.routes";
+import { adminDatabaseRouter } from "./modules/admin/admin.database.routes";
 import { authRouter } from "./modules/auth/auth.routes";
 import { auctionsRouter } from "./modules/auctions/auctions.routes";
 import { buyerRouter } from "./modules/buyer/buyer.routes";
@@ -31,6 +32,9 @@ import { uploadsRouter } from "./modules/uploads/uploads.routes";
 import { usersRouter } from "./modules/users/users.routes";
 import { sellerRouter } from "./modules/seller/seller.routes";
 import { schedulePaymentWindowChecks } from "./modules/buyer/payment-window.service";
+import { scheduleReserveDecisionChecks } from "./modules/auctions/reserve-decision.service";
+import { subscriptionsRouter } from "./modules/subscriptions/subscriptions.routes";
+import { adminSubscriptionsRouter } from "./modules/admin/admin.subscriptions.routes";
 
 export const app = express();
 
@@ -39,9 +43,22 @@ function captureRawBody(req: Request, buf: Buffer, encoding?: BufferEncoding | s
   req.rawBody = buf.toString((encoding as BufferEncoding) ?? "utf-8");
 }
 
+const allowedOrigins = [
+  env.FRONTEND_URL,
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "https://kwacha-auctions-frontend-macneils-projects.vercel.app",
+];
+
 app.use(
   cors({
-    origin: env.FRONTEND_URL,
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
   }),
 );
@@ -65,6 +82,7 @@ app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/auctions", auctionsRouter);
 app.use("/api/v1/uploads", uploadsRouter);
 app.use("/api/v1/notifications", notificationsRouter);
+app.use("/api/v1/subscriptions", subscriptionsRouter);
 app.use("/api/v1/admin/auctions", adminAuctionsRouter);
 app.use("/api/v1/admin/users", adminUsersRouter);
 app.use("/api/v1/admin/finance", adminFinanceRouter);
@@ -77,9 +95,12 @@ app.use("/api/v1/admin/health", adminHealthRouter);
 app.use("/api/v1/admin/overview", adminOverviewRouter);
 app.use("/api/v1/admin/activity", adminActivityRouter);
 app.use("/api/v1/admin/errors", adminErrorsRouter);
+app.use("/api/v1/admin/subscriptions", adminSubscriptionsRouter);
+app.use("/api/v1/admin/database", adminDatabaseRouter);
 app.use("/api/v1/users", usersRouter);
 app.use("/api/v1/seller", sellerRouter);
 schedulePaymentWindowChecks();
+scheduleReserveDecisionChecks();
 app.use("/api/v1/buyer", buyerRouter);
 
 app.get("/health", (_req, res) => {

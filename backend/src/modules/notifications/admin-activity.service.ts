@@ -10,6 +10,9 @@ export type AdminActivityPayload = {
   auctionId?: string | null;
   amount?: number | null;
   currency?: string | null;
+  entityType?: string | null;
+  entityId?: string | null;
+  metadata?: Record<string, unknown> | null;
 };
 
 export function emitAdminActivity(payload: AdminActivityPayload): void {

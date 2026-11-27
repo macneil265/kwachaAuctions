@@ -22,6 +22,28 @@ export type AdminDispute = {
   auction?: { id: string; title: string };
   transaction?: { id: string; grossAmount: number; netAmount: number; status: string | null };
   evidence: string[];
+  messages: Array<{
+    id: string;
+    content: string | null;
+    imageUrl: string | null;
+    isSystem: boolean;
+    createdAt: string | null;
+    sender: { id: string; email?: string | null; name?: string | null } | null;
+  }>;
+  escrowRecords: Array<{
+    id: string;
+    status: string | null;
+    notes: string | null;
+    createdAt: string | null;
+  }>;
+  timeline: Array<{
+    id: string;
+    type: "payment" | "escrow" | "message";
+    label: string;
+    detail: string;
+    time: string | null;
+    actor?: string | null;
+  }>;
 };
 
 export async function fetchAdminDisputes(params: { page?: number; limit?: number; status?: string; search?: string }) {
