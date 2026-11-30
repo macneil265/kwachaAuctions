@@ -1137,7 +1137,7 @@ export async function getAuctions(params?: AuctionQueryParams): Promise<Paginate
   let data: PaginatedResponse<Auction>;
   try {
     data = await apiGet<PaginatedResponse<Auction>>(`/auctions${suffix}`, {
-      next: { revalidate: 30 },
+      cache: "no-store",
     });
   } catch (error) {
     if (error instanceof ApiRequestError && error.statusCode === 429) {
