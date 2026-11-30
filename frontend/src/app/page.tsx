@@ -10,6 +10,8 @@ import {
   type SubscriptionPlanDefinition,
 } from "@/lib/api-subscriptions";
 
+export const dynamic = "force-dynamic";
+
 export default async function HomePage() {
   const [{ items: activeItems }, { items: closedItems }] = await Promise.all([
     getAuctions({ page: 1, limit: 12, status: "active" }),
