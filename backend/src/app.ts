@@ -48,6 +48,7 @@ const allowedOrigins = [
   "http://localhost:3000",
   "http://localhost:3001",
   "https://kwacha-auctions-frontend-macneils-projects.vercel.app",
+  "https://kwacha-auctions-frontend.vercel.app",
 ];
 
 app.use(
